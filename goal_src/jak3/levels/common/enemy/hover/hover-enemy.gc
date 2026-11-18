@@ -239,8 +239,17 @@
   (if (not arg1)
       (set! arg1 (get-trans arg0 1))
       )
-  (let ((f0-0 (hover-nav-control-method-23 (-> this hover) arg1)))
-    (>= (-> this enemy-info notice-distance) f0-0)
+  (cond
+    ;; mod: the stock test is the distance to the nearest hover nav edge, which is a huge number for a target that is off the graph, so
+    ;; hovers stayed in 'stare' forever. For the blast bot use the plain distance.
+    ((and arg0 (= (-> arg0 type symbol) 'blast-bot-player))
+     (>= (-> this enemy-info notice-distance) (vector-vector-distance arg1 (-> this root trans)))
+     )
+    (else
+      (let ((f0-0 (hover-nav-control-method-23 (-> this hover) arg1)))
+        (>= (-> this enemy-info notice-distance) f0-0)
+        )
+      )
     )
   )
 
@@ -550,9 +559,18 @@
     (hover-enemy-method-175 self)
     )
   :trans (behavior ()
-    (if (< (vector-vector-distance (-> self root trans) (-> self dest-pos)) 20480.0)
-        (go-virtual land)
-        )
+    (cond
+      ((< (vector-vector-distance (-> self root trans) (-> self dest-pos)) 20480.0)
+       (go-virtual land)
+       )
+      ;; mod: if the landing spot has not been reached after *enemy-clone-land-timeout* seconds (0 = off, stock behaviour), stop trying and
+      ;; hover where it is. Applies to every hover enemy, clones and level-placed ones alike. active = hover in place until it notices a target.
+      ((and (< 0.0 *enemy-clone-land-timeout*)
+            (time-elapsed? (-> self state-time) (the-as time-frame (the int (* 300.0 *enemy-clone-land-timeout*))))
+            )
+       (go-virtual active)
+       )
+      )
     )
   :code hover-enemy-fly-code
   :post (behavior ()
@@ -628,7 +646,10 @@
       (let ((v1-3 (-> self focus aware)))
         (cond
           ((>= 1 (the-as int v1-3))
-           (go-virtual land-approach)
+           (if (< 0.0 *enemy-clone-land-timeout*)
+               (go-virtual active)
+               (go-virtual land-approach)
+               )
            )
           ((and (= v1-3 (enemy-aware hostile)) (get-focus! self))
            (go-hostile self)
@@ -911,7 +932,11 @@
        (go-hostile this)
        )
       ((>= 1 (the-as int s5-0))
-       (go (method-of-object this land-approach))
+       ;; mod: with the land timeout on, an unaware hover enemy keeps hovering instead of going back to land-approach
+       (if (< 0.0 *enemy-clone-land-timeout*)
+           (go (method-of-object this active))
+           (go (method-of-object this land-approach))
+           )
        )
       ((= s5-0 (enemy-aware flee))
        (go-flee this)

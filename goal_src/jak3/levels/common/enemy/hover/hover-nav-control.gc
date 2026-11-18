@@ -125,9 +125,10 @@
         )
       )
     )
-  (set! (-> this sphere-pool) (the-as (pointer hover-nav-sphere) (malloc 'loading-level (* 48 arg1))))
+  ;; mod: was (* 48 arg1) with only 10 spheres put in the free list, so only 10 hover enemies per network could avoid each other
+  (set! (-> this sphere-pool) (the-as (pointer hover-nav-sphere) (malloc 'loading-level (* 48 (max arg1 80)))))
   (set! (-> this free-sphere-list) #f)
-  (dotimes (v1-5 10)
+  (dotimes (v1-5 80)
     (let ((a0-6 (&+ (-> this sphere-pool) (* 48 v1-5))))
       (set! (-> a0-6 0) #f)
       (set! (-> a0-6 1) #f)
@@ -1408,6 +1409,38 @@
   (none)
   )
 
+;; #t = hovers fly straight at their destination when they are off the nav-edge graph (#f = stock behaviour)
+(define *hover-direct-fly* #t)
+;; speed of that straight flight, as a factor of the hover's max-speed
+(define *hover-direct-fly-speed* 1.0)
+
+;; mod: the stock hover nav only moves a hover along its nav-edge graph, so off the graph (or with a target off the graph) it just hangs there.
+;; Fly straight at the destination instead (the root's transv is integrated with collision afterwards by hover-nav-control-method-13).
+(defun hover-nav-direct-fly ((this hover-nav-control) (arg0 vector))
+  (when *hover-direct-fly*
+    (let ((edge-pos (new 'stack-no-clear 'vector))
+          (edge-dest (new 'stack-no-clear 'vector))
+          )
+      (when (or (= (hover-nav-control-method-28 this (-> this root trans) edge-pos) -1)
+                (= (hover-nav-control-method-28 this arg0 edge-dest) -1)
+                )
+        (let ((dir (vector-! (new 'stack-no-clear 'vector) arg0 (-> this root trans))))
+          (cond
+            ((< 16384.0 (vector-length dir))
+             (vector-normalize! dir 1.0)
+             (vector-float*! (-> this root transv) dir (* *hover-direct-fly-speed* (-> this params max-speed)))
+             )
+            (else
+              (vector-reset! (-> this root transv))
+              )
+            )
+          )
+        )
+      )
+    )
+  0
+  )
+
 (defmethod hover-nav-control-method-12 ((this hover-nav-control) (arg0 vector))
   (when *debug-hover*
     (if arg0
@@ -1496,6 +1529,7 @@
      )
     (arg0
       (hover-nav-control-method-30 this (-> (hover-nav-control-method-17 this) world-sphere) arg0)
+      (hover-nav-direct-fly this arg0)
       )
     )
   0
@@ -1655,7 +1689,102 @@
   this
   )
 
+;; mod: a hover enemy needs the global nav-network, which the levels that have hover nav data create while they load. Everywhere else
+;; (the city) it is still 0 and creating a hover enemy there crashed. This makes an empty one (the dummy adjacency, no nav edges) on first use.
+;; Same as alloc-nav-network-for-level! but from the global heap: a level's loading-level heap is gone again after the level is unloaded.
+(defun hover-nav-alloc-global! ((this nav-network) (arg0 int) (arg1 int))
+  (set! (-> this segment-pool) (the-as (pointer hover-nav-path-segment) (malloc 'global (* 96 arg0))))
+  (set! (-> this free-segment-list) #f)
+  (dotimes (v1-1 64)
+    (let ((a0-3 (&+ (-> this segment-pool) (* 96 v1-1))))
+      (set! (-> a0-3 0) #f)
+      (set! (-> a0-3 1) #f)
+      (let ((a2-1 (-> this free-segment-list))
+            (a1-4 (&-> this free-segment-list))
+            )
+        (when (zero? a0-3)
+          (break!)
+          0
+          )
+        (when (or (= a0-3 a2-1) (= a0-3 a1-4))
+          (break!)
+          0
+          )
+        (when (not (or (not a2-1) (!= (-> a2-1 prev) a0-3)))
+          (break!)
+          0
+          )
+        (when a2-1
+          (set! (-> a0-3 0) a2-1)
+          (set! (-> a0-3 1) (the-as hover-nav-path-segment (-> a2-1 prev)))
+          (if (-> a0-3 1)
+              (set! (-> a0-3 1 next) (the-as list-node a0-3))
+              )
+          (if (-> a0-3 0)
+              (set! (-> a0-3 0 prev) (the-as list-node a0-3))
+              )
+          )
+        (if (or (not a2-1) (= a2-1 (-> a1-4 0)))
+            (set! (-> a1-4 0) (the-as hover-nav-path-segment a0-3))
+            )
+        )
+      )
+    )
+  ;; mod: was (* 48 arg1) with only 10 spheres put in the free list, so only 10 hover enemies per network could avoid each other
+  (set! (-> this sphere-pool) (the-as (pointer hover-nav-sphere) (malloc 'global (* 48 (max arg1 80)))))
+  (set! (-> this free-sphere-list) #f)
+  (dotimes (v1-5 80)
+    (let ((a0-6 (&+ (-> this sphere-pool) (* 48 v1-5))))
+      (set! (-> a0-6 0) #f)
+      (set! (-> a0-6 1) #f)
+      (let ((a2-5 (-> this free-sphere-list))
+            (a1-8 (&-> this free-sphere-list))
+            )
+        (when (zero? a0-6)
+          (break!)
+          0
+          )
+        (when (or (= a0-6 a2-5) (= a0-6 a1-8))
+          (break!)
+          0
+          )
+        (when (not (or (not a2-5) (!= (-> a2-5 prev) a0-6)))
+          (break!)
+          0
+          )
+        (when a2-5
+          (set! (-> a0-6 0) a2-5)
+          (set! (-> a0-6 1) (the-as hover-nav-sphere (-> a2-5 prev)))
+          (if (-> a0-6 1)
+              (set! (-> a0-6 1 next) (the-as list-node a0-6))
+              )
+          (if (-> a0-6 0)
+              (set! (-> a0-6 0 prev) (the-as list-node a0-6))
+              )
+          )
+        (if (or (not a2-5) (= a2-5 (-> a1-8 0)))
+            (set! (-> a1-8 0) (the-as hover-nav-sphere a0-6))
+            )
+        )
+      )
+    )
+  (init-by-other! this (the-as level #f) *dummy-adjacency*)
+  0
+  (none)
+  )
+
+(defun hover-nav-ensure-network ()
+  (when (or (zero? *nav-network*) (not *nav-network*))
+    (let ((net (new 'global 'nav-network)))
+      (hover-nav-alloc-global! net 64 80)
+      (set! *nav-network* net)
+      )
+    )
+  0
+  )
+
 (defmethod new hover-nav-control ((allocation symbol) (type-to-make type) (arg0 process) (arg1 collide-shape-moving) (arg2 hover-nav-params))
+  (hover-nav-ensure-network)
   (let ((s5-0 (object-new allocation type-to-make (the-as int (-> type-to-make size)))))
     (set! (-> s5-0 root) arg1)
     (set! (-> s5-0 root reaction) hover-bounce-reaction)

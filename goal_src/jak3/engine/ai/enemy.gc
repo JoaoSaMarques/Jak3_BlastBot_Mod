@@ -1276,6 +1276,211 @@
     )
   )
 
+;; mod: spawns *enemy-clone-count* extra copies of a level-placed enemy in a ring around it (0 = off, set it live in the REPL).
+;; The copies use the same entity as the original (so lumps/paths/nav-mesh lookups work) but are separate processes.
+(define *enemy-clone-count* 5)
+;; distance of the first ring of clones from the original, in game units (4096 = 1 meter); later rings are further out
+(define *enemy-clone-spacing* 49152.0)
+
+;; the clone list and enemy-kill-clones are defined in entity.gc (kill! needs them at boot)
+
+;; #t = clones of a metalhead / of a KG robot become a random type of the same faction whose DGO is loaded, #f = same type as the original
+(define *enemy-clone-variants* #t)
+(define *enemy-clone-variants-kg* #t)
+
+;; how much higher (game units, 4096 = 1 m) a hovering clone (sentinel) is placed than the ground enemy it was cloned from
+(define *enemy-clone-hover-height* 8192.0)
+
+;; seconds a hovering clone (hover-enemy.gc) keeps trying to reach its landing spot before it gives up (0 = off, stock behaviour)
+(define *enemy-clone-land-timeout* 0.0)
+
+;; 0 = not part of a clone faction, 1 = metalheads (grunt, predator and flitter - flitters fly but they walk on the ground), 2 = KG robots
+(defun enemy-clone-faction ((arg0 type))
+  (let ((sym (-> arg0 symbol)))
+    (the-as int (cond
+                  ((or (= sym 'metalhead-grunt) (= sym 'metalhead-predator) (= sym 'metalhead-flitter) (= sym 'mh-wasp) (= sym 'neo-grenadier) (= sym 'neo-juicer)) 1)
+                  ((or (= sym 'roboguard) (= sym 'spydroid-orig) (= sym 'spydroid) (= sym 'kg-grunt) (= sym 'flying-turret) (= sym 'robo-hover)) 2)
+                  (else 0)
+                  )
+                )
+    )
+  )
+
+(defun enemy-clone-hover? ((arg0 type))
+  ;; hover types are not dropped to the ground when they start, so a clone that lands over a pit does not end up on the pit floor
+  (or (= (-> arg0 symbol) 'flying-turret) (= (-> arg0 symbol) 'robo-hover) (= (-> arg0 symbol) 'mh-wasp))
+  )
+
+;; the runtime type objects of the variants (their deftypes live in level DGOs that load later)
+(define-extern metalhead-grunt type)
+(define-extern metalhead-predator type)
+(define-extern metalhead-flitter type)
+(define-extern roboguard type)
+(define-extern kg-grunt type)
+(define-extern spydroid type)
+(define-extern spydroid-orig type)
+(define-extern robo-hover type)
+(define-extern mh-wasp type)
+(define-extern neo-grenadier type)
+(define-extern neo-juicer type)
+(define-extern flying-turret type)
+
+(defun enemy-clone-level-loaded? ((arg0 symbol))
+  (let ((lvl (level-get *level* arg0)))
+    (and lvl (or (= (-> lvl status) 'active) (= (-> lvl status) 'loaded)))
+    )
+  )
+
+;; candidate index: 0 metalhead-grunt, 1 metalhead-predator, 2 roboguard, 3 spydroid-orig, 4 kg-grunt, 5 spydroid, 6 flying-turret, 7 robo-hover, 8 metalhead-flitter, 9 mh-wasp, 10 neo-grenadier, 11 neo-juicer
+(defun enemy-clone-index-faction ((arg0 int))
+  (the-as int (if (or (< arg0 2) (= arg0 8) (= arg0 9) (= arg0 10) (= arg0 11)) 1 2))
+  )
+
+;; a type's code is only there while a DGO containing it is loaded (see the dgos: line at the top of its .gc file).
+;; This is checked by index, before the type object is touched, because the symbol of a type that never loaded has no usable value.
+;; roboguard.o and spydroid-orig.o are added to the mod's always-loaded group in game.gd, so those two are available everywhere.
+(defun enemy-clone-index-loaded? ((arg0 int))
+  (cond
+    ((< arg0 2) (enemy-clone-level-loaded? 'ctypesb))
+    ((= arg0 2) #t)
+    ((= arg0 3) #t)
+    ;; SEA.DGO (kg-grunt, robo-hover and the hover code) is the sewer DGO: level sewa loads it (sewa-vis.go)
+    ((= arg0 4) (or (enemy-clone-level-loaded? 'sewa) (enemy-clone-level-loaded? 'factorya)))
+    ;; the hover code, robo-hover.o and mh-wasp.o are in the mod's always-loaded group in game.gd now, so the hover guard and the wasp are available everywhere
+    ((= arg0 7) #t)
+    ((= arg0 9) #t)
+    ;; neo-grenadier.o, neo-juicer.o and their art are in the always-loaded group in game.gd now
+    ((or (= arg0 10) (= arg0 11)) #t)
+    ;; metalhead-flitter.o is in CWI.DGO, the city-wide level
+    ((= arg0 8) (enemy-clone-level-loaded? 'ctywide))
+    (else (enemy-clone-level-loaded? 'ctypesc))
+    )
+  )
+
+(defun enemy-clone-candidate ((arg0 int))
+  (the-as type (cond
+                 ((= arg0 0) metalhead-grunt)
+                 ((= arg0 1) metalhead-predator)
+                 ((= arg0 2) roboguard)
+                 ((= arg0 3) spydroid-orig)
+                 ((= arg0 4) kg-grunt)
+                 ((= arg0 5) spydroid)
+                 ((= arg0 7) robo-hover)
+                 ((= arg0 8) metalhead-flitter)
+                 ((= arg0 9) mh-wasp)
+                 ((= arg0 10) neo-grenadier)
+                 ((= arg0 11) neo-juicer)
+                 (else flying-turret)
+                 )
+              )
+  )
+
+;; picks the type for one clone: random among the original's own type and every type of its faction whose DGO is loaded right now
+(defun enemy-clone-pick-type ((arg0 enemy))
+  (let ((pick (-> arg0 type))
+        (found 1)
+        (faction (the-as int (enemy-clone-faction (-> arg0 type))))
+        )
+    (when (or (and (= faction 1) *enemy-clone-variants*) (and (= faction 2) *enemy-clone-variants-kg*))
+      (dotimes (i 12)
+        (when (and (= (the-as int (enemy-clone-index-faction i)) faction)
+                   (enemy-clone-index-loaded? i)
+                   )
+          (let ((ctype (enemy-clone-candidate i)))
+            (when (!= ctype (-> arg0 type))
+              (+! found 1)
+              (if (< (rand-vu) (/ 1.0 (the float found)))
+                  (set! pick ctype)
+                  )
+              )
+            )
+          )
+        )
+      )
+    (the-as type pick)
+    )
+  )
+
+;; the bone-matrix engine and the entity pool are small: never keep more than this many clones alive at once (every enemy that is born adds *enemy-clone-count* more)
+(define *enemy-clone-max* 40)
+
+(defun enemy-clone-live-count ()
+  (let ((n 0))
+    (dotimes (i 2048)
+      (if (enemy-clone-process (-> *enemy-clone-list* handles i))
+          (+! n 1)
+          )
+      )
+    (the-as int n)
+    )
+  )
+
+(defun enemy-spawn-clones ((arg0 enemy))
+  (when (and (> *enemy-clone-count* 0)
+             (-> arg0 entity)
+             (not (logtest? (-> arg0 fact enemy-options) (enemy-option dormant dormant-aware spawner ambush)))
+             )
+    (let ((params (new 'stack-no-clear 'enemy-init-by-other-params))
+          (base-angle (* 65536.0 (rand-vu)))
+          )
+      (dotimes (i *enemy-clone-count*)
+        (when (< (the-as int (enemy-clone-live-count)) *enemy-clone-max*)
+        (let* ((ctype (enemy-clone-pick-type arg0))
+               (hover (enemy-clone-hover? ctype))
+               (orig-hover (enemy-clone-hover? (-> arg0 type)))
+               (angle (+ base-angle (* 10922.667 (the float i))))
+               (radius (* *enemy-clone-spacing* (+ 1.0 (the float (/ i 6)) (* 0.4 (rand-vu)))))
+               )
+          (vector-copy! (-> params trans) (-> arg0 root trans))
+          (+! (-> params trans x) (* radius (sin angle)))
+          (+! (-> params trans z) (* radius (cos angle)))
+          ;; a sentinel cloned from a ground enemy hovers higher than where the ground enemy stands
+          (if (and hover (not orig-hover))
+              (+! (-> params trans y) *enemy-clone-hover-height*)
+              )
+          (quaternion-copy! (-> params quat) (-> arg0 root quat))
+          (set! (-> params entity) (-> arg0 entity))
+          (set! (-> params directed?) #f)
+          ;; hovering clones must not be dropped to the ground when they start
+          (set! (-> params no-initial-move-to-ground?) (if hover #t #f))
+          (set! (-> params art-level) (res-lump-struct (-> arg0 entity) 'art-level symbol))
+          ;; spydroids and metalhead-flitters come in pairs: the second one is spawned 3 m to the side of the first
+          (dotimes (k (if (or (= ctype spydroid) (= ctype metalhead-flitter)) 2 1))
+            (when (< (the-as int (enemy-clone-live-count)) *enemy-clone-max*)
+              (if (= k 1)
+                  (+! (-> params trans x) 12288.0)
+                  )
+              ;; process-spawn needs a compile-time type name, so this is its expansion with the runtime type
+              ;; a clone is only spawned when there is a free slot in the clone list. A clone that is not in the list is never killed with its
+              ;; entity: it stays alive after its level is unloaded and then runs code that is gone.
+              (let ((slot 0))
+                (while (and (< slot 2048) (enemy-clone-process (-> *enemy-clone-list* handles slot)))
+                  (+! slot 1)
+                  )
+                (when (< slot 2048)
+                  (let* ((info (entity-info-lookup ctype))
+                         (clone (get-process *default-dead-pool* ctype (if info (-> info heap-size) #x4000) 0))
+                         )
+                    (when clone
+                      (set! *enemy-clone-used* #t)
+                      ((method-of-object clone activate) clone *entity-pool* "enemy-clone" *scratch-memory-top*)
+                      ;; the handle has to be made after activate: a process only gets its pid there, a handle made before it never matches the process
+                      (set! (-> *enemy-clone-list* handles slot) (process->handle clone))
+                      (run-now-in-process clone enemy-init-by-other arg0 params)
+                      )
+                    )
+                  )
+                )
+              )
+            )
+          )
+        )
+        )
+      )
+    )
+  0
+  )
+
 (defmethod init-from-entity! ((this enemy) (arg0 entity-actor))
   "Set up a newly created process from the entity that created it."
   (let ((a1-2 (res-lump-struct arg0 'art-level symbol)))

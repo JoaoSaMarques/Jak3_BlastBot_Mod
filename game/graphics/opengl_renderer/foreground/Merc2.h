@@ -107,10 +107,12 @@ class Merc2 {
   u32 alloc_bones(int count, ShaderMercMat* data);
   static constexpr int MAX_SKEL_BONES = 128;
   static constexpr int BONE_VECTORS_PER_BONE = 7;
-  static constexpr int MAX_SHADER_BONE_VECTORS = 1024 * 32;  // ??
+  // mod: was 1024 * 32. Every bone of every merc model drawn in a frame takes 7 of these, so with a few hundred enemies on screen the old size ran out
+  // ("MERC2 out of bones") and the models were not drawn. Draw::first_bone is a u32 now, because the index goes past 65535 with this size.
+  static constexpr int MAX_SHADER_BONE_VECTORS = 1024 * 128;
 
   static constexpr int MAX_LEVELS = 3;
-  static constexpr int MAX_DRAWS_PER_LEVEL = 2048 * 2;
+  static constexpr int MAX_DRAWS_PER_LEVEL = 2048 * 8;  // mod: was 2048 * 2
   static constexpr int MAX_ENVMAP_DRAWS_PER_LEVEL = MAX_DRAWS_PER_LEVEL;
 
   math::Vector4f m_shader_bone_vector_buffer[MAX_SHADER_BONE_VECTORS];
@@ -186,7 +188,7 @@ class Merc2 {
     DrawMode mode;
     s32 texture;
     u32 num_triangles;
-    u16 first_bone;
+    u32 first_bone;
     u16 light_idx;
     u8 flags;
     ModBuffers mod_vtx_buffer;
@@ -237,7 +239,7 @@ class Merc2 {
                 bool set_fade,
                 SharedRenderState* render_state);
 
-  static constexpr int MAX_LIGHTS = 1024;
+  static constexpr int MAX_LIGHTS = 4096;  // mod: was 1024
   VuLights m_lights_buffer[MAX_LIGHTS];
   u32 m_next_free_light = 0;
 

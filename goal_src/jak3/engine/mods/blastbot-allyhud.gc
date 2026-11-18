@@ -60,6 +60,7 @@
   )
 (define *ahud-hud-handle* (the-as handle #f))
 (define *ahud-hud-retry* (the-as time-frame 0))
+(define *ahud-hud-born* (the-as time-frame 0))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; One coloured rectangle on a hud sprite
@@ -339,12 +340,27 @@
     (let* ((jst (if (and *target* (-> *target* next-state)) (-> *target* next-state name) #f))
            (ok (and (= jst 'target-grab-ride) (not (-> *art-control* active-stream))))
            )
+      ;; deactivate instead of sending 'hide-and-die: a hud that is hidden or never got its gui connection ignores the event and stays alive,
+      ;; and the handle was cleared anyway, so a new one was spawned next to it. They piled up, each holding a gui engine connection, until the
+      ;; engine was full and the scene-player could not connect either (black cutscene).
       (when (and (not ok) (handle->process *ahud-hud-handle*))
-        (send-event (handle->process *ahud-hud-handle*) 'hide-and-die)
+        (deactivate (handle->process *ahud-hud-handle*))
         (set! *ahud-hud-handle* (the-as handle #f))
         )
       (when (not ok)
         (set! *ahud-hud-retry* (+ (current-time) (seconds 2)))
+        )
+      ;; a hud that is still hidden 2 seconds after it was spawned, while it should be showing, is stuck: remove it (a new one is spawned later)
+      (let ((stuck (handle->process *ahud-hud-handle*)))
+        (when (and stuck
+                   ok
+                   (>= (- (current-time) *ahud-hud-born*) (seconds 2))
+                   (-> stuck next-state)
+                   (= (-> stuck next-state name) 'hud-hidden)
+                   )
+          (deactivate stuck)
+          (set! *ahud-hud-handle* (the-as handle #f))
+          )
         )
       )
     ;; spawn the box hud as a child of the bot (it goes away with the bot)
@@ -352,6 +368,7 @@
                (>= (current-time) *ahud-hud-retry*)
                )
       (set! *ahud-hud-retry* (+ (current-time) (seconds 3)))
+      (set! *ahud-hud-born* (current-time))
       (set! *ahud-hud-handle*
             (ppointer->handle (process-spawn blast-ally-hud :init hud-init-by-other :name "blast-ally-hud" :to owner))
             )

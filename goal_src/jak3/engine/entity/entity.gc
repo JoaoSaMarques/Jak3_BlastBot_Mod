@@ -1624,7 +1624,46 @@
   (none)
   )
 
+;; mod: handles of the clones made by enemy-spawn-clones (enemy.gc), so they can be killed together with the entity they were cloned from.
+;; This lives here, not in enemy.gc, because kill! runs during boot before enemy.gc is loaded.
+(deftype enemy-clone-list (structure)
+  ((handles  handle  2048))
+  )
+
+(define *enemy-clone-list* (new 'global 'enemy-clone-list))
+
+;; every slot must be a real empty handle: a raw 0 makes handle->process read address 0
+(dotimes (i 2048)
+  (set! (-> *enemy-clone-list* handles i) (the-as handle #f))
+  )
+
+;; set to #t by enemy-spawn-clones (enemy.gc) when the first clone is registered; until then kill! never touches the list
+(define *enemy-clone-used* #f)
+
+(defun enemy-clone-process ((arg0 handle))
+  (the-as process (if (= (the-as uint arg0) 0)
+                      #f
+                      (handle->process arg0)
+                      )
+          )
+  )
+
+(defun enemy-kill-clones ((arg0 entity-actor))
+  (when (and *enemy-clone-used* *enemy-clone-list*)
+    (dotimes (i 2048)
+      (let ((clone (enemy-clone-process (-> *enemy-clone-list* handles i))))
+        (when (and clone (!= clone (-> *kernel-context* current-process)) (= (-> clone entity) arg0))
+          (set! (-> *enemy-clone-list* handles i) (the-as handle #f))
+          (deactivate clone)
+          )
+        )
+      )
+    )
+  0
+  )
+
 (defmethod kill! ((this entity-actor))
+  (enemy-kill-clones this)
   (let ((a0-1 (-> this extra process)))
     (if a0-1
         (deactivate a0-1)
@@ -2106,6 +2145,9 @@
 ;; ERROR: Stack slot load at 96 mismatch: defined as size 4, got size 16
 ;; ERROR: Stack slot load at 96 mismatch: defined as size 4, got size 16
 ;; WARN: Function (method 17 level-group) has a return type of none, but the expression builder found a return statement.
+(define *actor-range-adapt* #f)
+(define *actor-birth-max* 25)
+
 (defmethod actors-update ((this level-group))
   (when *compact-actors*
     (if (and (= *compact-actors* 'debug) (= (-> *nk-dead-pool* alive-list prev) (-> *nk-dead-pool* first-gap)))
@@ -2126,15 +2168,27 @@
   (update-actor-hash)
   (when (not (paused?))
     (let ((s5-1 (-> *display* frames (-> *display* last-screen) run-time)))
-      (let ((f0-5 (fmax
-                    327680.0
-                    (fmin (+ 327680.0 (* 204.8 (the float (- 7000 (the-as int s5-1))))) (-> *ACTOR-bank* birth-dist))
-                    )
+      ;; mod: with *actor-range-adapt* #f the actors keep the full range (pause-dist = birth-dist) and *actor-birth-max* births per frame, however slow
+      ;; the frame is. Stock (#t) shrinks the range to 80 m and the births to 2 per frame as the frame time grows, which is what makes enemies
+      ;; pop in and out close to you when there are a lot of them.
+      (let ((f0-5 (if *actor-range-adapt*
+                      (fmax
+                        327680.0
+                        (fmin (+ 327680.0 (* 204.8 (the float (- 7000 (the-as int s5-1))))) (-> *ACTOR-bank* birth-dist))
+                        )
+                      (-> *ACTOR-bank* birth-dist)
+                      )
                   )
             )
         (seek! (-> *ACTOR-bank* pause-dist) f0-5 (* 81920.0 (seconds-per-frame)))
         )
-      (seekl! (-> *ACTOR-bank* birth-max) (the int (lerp-scale 25.0 2.0 (the float s5-1) 2000.0 7000.0)) 10)
+      (seekl! (-> *ACTOR-bank* birth-max)
+              (if *actor-range-adapt*
+                  (the int (lerp-scale 25.0 2.0 (the float s5-1) 2000.0 7000.0))
+                  *actor-birth-max*
+                  )
+              10
+              )
       )
     (if (movie?)
         (set! (-> *ACTOR-bank* birth-max) 1000)

@@ -500,6 +500,17 @@
   "spydroid-orig.o" ;; added - stock droid code, needed by spydroid-ally (normally only in SEA / FACTORYA)
   "spydroid-ally.o" ;; added - allied droids for the Plasmite RPG (must be after spydroid-orig.o, before mod-common-functions.o)
   "roboguard.o" ;; added - stock roboguard code, needed by roboguard-ally (normally only in SEA / FACC / FACD). Before sentinel-ally.o: the sentinel's explosion uses group-kg-explosion
+  "hover-formation-h.o" ;; added - hover code (normally only in SEA / FACC / FACD / ...), needed by robo-hover and mh-wasp, in the same order as SEA.DGO
+  "hover-nav-control-h.o" ;; added
+  "hover-enemy-h.o" ;; added
+  "hover-nav-control.o" ;; added - hover-nav-ensure-network in it makes an empty hover nav network where no level has one (the city)
+  "hover-enemy.o" ;; added
+  "hover-formation.o" ;; added
+  "robo-hover.o" ;; added - the KG hover guard, so enemy clones can be hover guards everywhere
+  "mh-wasp-part.o" ;; added - metalhead wasp (normally only in SEA)
+  "mh-wasp.o" ;; added - metalhead wasp, so enemy clones of metalheads can be wasps everywhere
+  "neo-grenadier.o" ;; added - neo metalhead grenadier (normally only in SEA), so enemy clones of metalheads can be grenadiers everywhere
+  "neo-juicer.o" ;; added - neo metalhead juicer (normally only in SEA)
   "sentinel-ally.o" ;; added - sentinel turrets for the Gyro Burster (must be after spydroid-ally.o, before mod-common-functions.o)
   "roboguard-ally.o" ;; added - allied roboguard for the Needle Lazer (must be after roboguard.o, before blastbot-ordnance.o)
   "bombbot-ally.o" ;; added - allied bombbot for the Mass Inverter (must be after roboguard-ally.o and bombbot.o, before blastbot-ordnance.o)
@@ -524,6 +535,11 @@
     "bombbot-ag.go"
     "spydroid-orig-ag.go"
     "roboguard-ag.go"
+    "robo-hover-ag.go" ;; added - hover guard art
+    "neo-wasp-ag.go" ;; added - the art group the metalhead wasp (mh-wasp) uses
+    "kg-debris-ag.go" ;; added - the hover guard explosion debris
+    "neo-grenadier-ag.go" ;; added - the neo grenadier art (normally only in SEN)
+    "neo-juicer-ag.go" ;; added - the neo juicer art (normally only in SEN)
     "kg-flying-turret-ag.go"
     "cty-homing-missile-ag.go"
     "shield-sphere-ag.go"

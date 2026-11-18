@@ -488,20 +488,29 @@
 
 (defmethod can-become-hostile-to? ((this nav-enemy) (arg0 process-focusable) (arg1 vector))
   "Return if this enemy can become hostile to the process."
-  (if (and arg0 (not arg1))
-      (set! arg1 (get-trans arg0 1))
-      )
-  (when arg1
-    (let* ((f0-0 (-> arg1 y))
-           (v1-4 (-> this root))
-           (f1-0 (-> v1-4 trans y))
-           (a0-2 (-> this fact))
-           )
-      (when (and (< f0-0 (+ f1-0 (-> a0-2 notice-top))) (< (- f1-0 (-> a0-2 notice-bottom)) f0-0))
-        (let ((f30-0 (-> this enemy-info notice-nav-radius)))
-          (or (>= (square f30-0) (vector-vector-xz-distance-squared (-> v1-4 trans) arg1))
-              (is-in-mesh? (-> this nav) arg1 f30-0)
+  (cond
+    ;; mod: the blast bot is big and its target point sits high above its feet, so the height band / navmesh test below
+    ;; made enemies stand in 'stare' looking at it forever. They can always become hostile to the bot.
+    ((and arg0 (= (-> arg0 type symbol) 'blast-bot-player))
+     #t
+     )
+    (else
+      (if (and arg0 (not arg1))
+          (set! arg1 (get-trans arg0 1))
+          )
+      (when arg1
+        (let* ((f0-0 (-> arg1 y))
+               (v1-4 (-> this root))
+               (f1-0 (-> v1-4 trans y))
+               (a0-2 (-> this fact))
+               )
+          (when (and (< f0-0 (+ f1-0 (-> a0-2 notice-top))) (< (- f1-0 (-> a0-2 notice-bottom)) f0-0))
+            (let ((f30-0 (-> this enemy-info notice-nav-radius)))
+              (or (>= (square f30-0) (vector-vector-xz-distance-squared (-> v1-4 trans) arg1))
+                  (is-in-mesh? (-> this nav) arg1 f30-0)
+                  )
               )
+            )
           )
         )
       )
@@ -824,6 +833,7 @@
   (process-drawable-from-entity! this arg0)
   (init-enemy! this)
   (enemy-setup-gem)
+  (enemy-spawn-clones this)
   (let ((v1-10 (-> this fact enemy-options)))
     (cond
       ((logtest? (enemy-option spawner) v1-10)

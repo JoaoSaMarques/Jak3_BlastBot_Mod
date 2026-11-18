@@ -138,6 +138,24 @@
   (none)
   )
 
+;; mod: every spike is a skinned model that lives 4 seconds and takes bone matrices from the engine's matrix pool, and a fish explodes into 23 of them.
+;; With a lot of fish going off at once the pool overflows ("Matrix engine is too small!"), which crashes the game. This keeps at most
+;; *needle-fish-max-spikes* spikes alive (all fish together, at most 128); the spikes over the limit are simply not spawned.
+(define *needle-fish-max-spikes* 96)
+(define *needle-fish-spike-times* (new 'global 'boxed-array int64 128))
+
+(defun needle-fish-spike-budget? ()
+  (let ((now (current-time)))
+    (dotimes (i (min *needle-fish-max-spikes* 128))
+      (when (<= (-> *needle-fish-spike-times* i) now)
+        (set! (-> *needle-fish-spike-times* i) (+ now (seconds 4)))
+        (return #t)
+        )
+      )
+    )
+  #f
+  )
+
 ;; WARN: Return type mismatch (pointer process) vs (pointer needle-fish-shot).
 (defun spawn-needle-fish-projectile ((arg0 needle-fish) (arg1 vector) (arg2 vector) (arg3 float))
   (let ((s5-0 (new 'stack-no-clear 'projectile-init-by-other-params)))
@@ -623,7 +641,9 @@
              (s4-1 (vector-! (new 'stack-no-clear 'vector) s5-1 (-> self root trans)))
              )
         (vector-normalize! s4-1 1.0)
-        (spawn-needle-fish-projectile self s5-1 s4-1 163840.0)
+        (if (needle-fish-spike-budget?)
+            (spawn-needle-fish-projectile self s5-1 s4-1 163840.0)
+            )
         )
       )
     (let ((gp-2 (new 'stack-no-clear 'explosion-init-params)))
