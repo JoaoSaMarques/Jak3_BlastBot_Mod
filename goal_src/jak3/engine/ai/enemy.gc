@@ -1298,8 +1298,8 @@
 (defun enemy-clone-faction ((arg0 type))
   (let ((sym (-> arg0 symbol)))
     (the-as int (cond
-                  ((or (= sym 'metalhead-grunt) (= sym 'metalhead-predator) (= sym 'metalhead-flitter) (= sym 'mh-wasp) (= sym 'neo-grenadier) (= sym 'neo-juicer)) 1)
-                  ((or (= sym 'roboguard) (= sym 'spydroid-orig) (= sym 'spydroid) (= sym 'kg-grunt) (= sym 'flying-turret) (= sym 'robo-hover)) 2)
+                  ((or (= sym 'metalhead-grunt) (= sym 'metalhead-predator) (= sym 'metalhead-flitter) (= sym 'mh-wasp) (= sym 'neo-grenadier) (= sym 'neo-juicer) (= sym 'mantis) (= sym 'spyder) (= sym 'flamer-lava)) 1)
+                  ((or (= sym 'roboguard) (= sym 'roboguard-city) (= sym 'spydroid-orig) (= sym 'spydroid) (= sym 'kg-grunt) (= sym 'flying-turret) (= sym 'robo-hover)) 2)
                   (else 0)
                   )
                 )
@@ -1308,7 +1308,7 @@
 
 (defun enemy-clone-hover? ((arg0 type))
   ;; hover types are not dropped to the ground when they start, so a clone that lands over a pit does not end up on the pit floor
-  (or (= (-> arg0 symbol) 'flying-turret) (= (-> arg0 symbol) 'robo-hover) (= (-> arg0 symbol) 'mh-wasp))
+  (or (= (-> arg0 symbol) 'flying-turret) (= (-> arg0 symbol) 'robo-hover) (= (-> arg0 symbol) 'mh-wasp) (= (-> arg0 symbol) 'flamer-lava))
   )
 
 ;; the runtime type objects of the variants (their deftypes live in level DGOs that load later)
@@ -1323,6 +1323,9 @@
 (define-extern mh-wasp type)
 (define-extern neo-grenadier type)
 (define-extern neo-juicer type)
+(define-extern mantis type)
+(define-extern spyder type)
+(define-extern flamer-lava type)
 (define-extern flying-turret type)
 
 (defun enemy-clone-level-loaded? ((arg0 symbol))
@@ -1331,9 +1334,9 @@
     )
   )
 
-;; candidate index: 0 metalhead-grunt, 1 metalhead-predator, 2 roboguard, 3 spydroid-orig, 4 kg-grunt, 5 spydroid, 6 flying-turret, 7 robo-hover, 8 metalhead-flitter, 9 mh-wasp, 10 neo-grenadier, 11 neo-juicer
+;; candidate index: 0 metalhead-grunt, 1 metalhead-predator, 2 roboguard, 3 spydroid-orig, 4 kg-grunt, 5 spydroid, 6 flying-turret, 7 robo-hover, 8 metalhead-flitter, 9 mh-wasp, 10 neo-grenadier, 11 neo-juicer, 12 mantis, 13 spyder, 14 flamer-lava
 (defun enemy-clone-index-faction ((arg0 int))
-  (the-as int (if (or (< arg0 2) (= arg0 8) (= arg0 9) (= arg0 10) (= arg0 11)) 1 2))
+  (the-as int (if (or (< arg0 2) (= arg0 8) (= arg0 9) (= arg0 10) (= arg0 11) (= arg0 12) (= arg0 13) (= arg0 14)) 1 2))
   )
 
 ;; a type's code is only there while a DGO containing it is loaded (see the dgos: line at the top of its .gc file).
@@ -1351,6 +1354,10 @@
     ((= arg0 9) #t)
     ;; neo-grenadier.o, neo-juicer.o and their art are in the always-loaded group in game.gd now
     ((or (= arg0 10) (= arg0 11)) #t)
+    ;; mantis (STAA, VOCA), spyder (STAA) and flamer-lava (VOCA) are only in those levels' DGOs, not in game.gd (yet)
+    ((= arg0 12) (or (enemy-clone-level-loaded? 'staa) (enemy-clone-level-loaded? 'voca)))
+    ((= arg0 13) (enemy-clone-level-loaded? 'staa))
+    ((= arg0 14) (enemy-clone-level-loaded? 'voca))
     ;; metalhead-flitter.o is in CWI.DGO, the city-wide level
     ((= arg0 8) (enemy-clone-level-loaded? 'ctywide))
     (else (enemy-clone-level-loaded? 'ctypesc))
@@ -1370,6 +1377,9 @@
                  ((= arg0 9) mh-wasp)
                  ((= arg0 10) neo-grenadier)
                  ((= arg0 11) neo-juicer)
+                 ((= arg0 12) mantis)
+                 ((= arg0 13) spyder)
+                 ((= arg0 14) flamer-lava)
                  (else flying-turret)
                  )
               )
@@ -1382,7 +1392,7 @@
         (faction (the-as int (enemy-clone-faction (-> arg0 type))))
         )
     (when (or (and (= faction 1) *enemy-clone-variants*) (and (= faction 2) *enemy-clone-variants-kg*))
-      (dotimes (i 12)
+      (dotimes (i 15)
         (when (and (= (the-as int (enemy-clone-index-faction i)) faction)
                    (enemy-clone-index-loaded? i)
                    )
@@ -1475,6 +1485,72 @@
             )
           )
         )
+        )
+      )
+    )
+  0
+  )
+
+;; mod: city variants. A metalhead or KG citizen that the traffic engine puts into the world can bring a hover variant along: a mh-wasp for the
+;; metalheads, a robo-hover for the KG. They are spawned the same way as the enemy clones, with the placeholder entity from entity.gc, are counted in
+;; the clone list (*enemy-clone-max*) and are removed again when they are 250 m from the camera. Hover enemies need no nav-mesh, so no mesh setup here.
+;; *city-variant-chance* is the chance per activated citizen, 0.0 = off.
+(define *city-variant-chance* 0.0)
+
+(defun city-variant-spawn ((arg0 process-drawable))
+  (when (and (< 0.0 *city-variant-chance*)
+             (< (rand-vu) *city-variant-chance*)
+             (< (the-as int (enemy-clone-live-count)) *enemy-clone-max*)
+             )
+    (let* ((faction (the-as int (enemy-clone-faction (-> arg0 type))))
+           (ctype (the-as type (if (= faction 1)
+                                   mh-wasp
+                                   (if (= faction 2)
+                                       robo-hover
+                                       #f
+                                       )
+                                   )
+                          )
+                  )
+           )
+      (when ctype
+        (let ((slot 0))
+          (while (and (< slot 2048) (enemy-clone-process (-> *enemy-clone-list* handles slot)))
+            (+! slot 1)
+            )
+          (when (< slot 2048)
+            (let ((params (new 'stack-no-clear 'enemy-init-by-other-params)))
+              (vector-copy! (-> params trans) (-> arg0 root trans))
+              (+! (-> params trans x) (* 24576.0 (- (rand-vu) 0.5)))
+              (+! (-> params trans z) (* 24576.0 (- (rand-vu) 0.5)))
+              (+! (-> params trans y) *enemy-clone-hover-height*)
+              (quaternion-copy! (-> params quat) (-> arg0 root quat))
+              (vector-copy! (-> *city-variant-entity* trans) (-> params trans))
+              ;; process-entity-set! takes the level of the new process from (-> entity extra level). The placeholder entity has none, and a
+              ;; process without a level crashes in initialize-skeleton, so give it the level of the citizen this variant belongs to.
+              (set! (-> (-> *city-variant-entity* extra) level)
+                    (if (and (-> arg0 level) (nonzero? (-> arg0 level)))
+                        (-> arg0 level)
+                        (level-get *level* 'ctywide)
+                        )
+                    )
+              (set! (-> params entity) *city-variant-entity*)
+              (set! (-> params directed?) #f)
+              (set! (-> params no-initial-move-to-ground?) #t)
+              (set! (-> params art-level) #f)
+              (let* ((info (entity-info-lookup ctype))
+                     (clone (get-process *default-dead-pool* ctype (if info (-> info heap-size) #x4000) 0))
+                     )
+                (when clone
+                  (set! *enemy-clone-used* #t)
+                  ((method-of-object clone activate) clone *entity-pool* "enemy-clone" *scratch-memory-top*)
+                  (set! (-> *enemy-clone-list* handles slot) (process->handle clone))
+                  (run-now-in-process clone enemy-init-by-other arg0 params)
+                  )
+                )
+              )
+            )
+          )
         )
       )
     )

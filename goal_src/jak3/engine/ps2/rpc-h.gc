@@ -178,12 +178,8 @@ the other is being read/written by overlord."
   "Add an element. If the buffer is full, flush it!"
   (let ((v1-0 (-> this current)))
     (when (= (-> v1-0 elt-used) (-> v1-0 elt-count))
-      (when (zero? (-> this rpc-port))
-          ;; if we're RPC 0, this is evidently a situation to warn about.
-          (format 0 "WARNING: too many sound commands queued~%")
-          (sound-buffer-dump) ;; og:preserve-this added for debugging
-          )
-      (format 0 "WARNING: flushing RPC port #~D~%" (-> this rpc-port)) ;; og:preserve-this
+      ;; mod: no warning and no dump of the whole queue here any more. With a lot of enemies this fires every frame, and printing 128 lines
+      ;; each time is slower than the flush itself. The flush below is what actually makes room.
       (call this (the-as uint 0) (the-as pointer 0) (the-as uint 0))
       (set! v1-0 (-> this current))
       )

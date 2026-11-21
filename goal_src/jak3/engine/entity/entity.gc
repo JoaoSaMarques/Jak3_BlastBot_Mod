@@ -1648,6 +1648,34 @@
           )
   )
 
+;; mod: a placeholder entity for variants that are spawned without a level actor (the city variants, enemy.gc). Its res-lump is empty, so every
+;; lump lookup of the enemy finds nothing and uses its default. The global heap is zeroed when the game starts, so the new object starts empty.
+(define *city-variant-entity*
+  (let ((ent (the-as entity-actor (object-new 'global entity-actor (the-as int (-> entity-actor size))))))
+    (set! (-> ent extra) (new 'global 'entity-links))
+    ent
+    )
+  )
+
+;; city variants are not killed with a level actor (they have none), so they are removed once they are far from the camera
+(define *enemy-clone-sweep-next* (the-as time-frame 0))
+
+(defun enemy-clone-sweep ()
+  (let ((cam (-> *math-camera* trans)))
+    (dotimes (i 2048)
+      (let ((clone (enemy-clone-process (-> *enemy-clone-list* handles i))))
+        (when (and clone
+                   (= (-> clone entity) *city-variant-entity*)
+                   (< 1024000.0 (vector-vector-distance cam (-> (the-as process-drawable clone) root trans)))
+                   )
+          (deactivate clone)
+          )
+        )
+      )
+    )
+  0
+  )
+
 (defun enemy-kill-clones ((arg0 entity-actor))
   (when (and *enemy-clone-used* *enemy-clone-list*)
     (dotimes (i 2048)
@@ -2149,6 +2177,10 @@
 (define *actor-birth-max* 25)
 
 (defmethod actors-update ((this level-group))
+  (when (and *enemy-clone-used* (>= (current-time) *enemy-clone-sweep-next*))
+    (set! *enemy-clone-sweep-next* (+ (current-time) (seconds 1)))
+    (enemy-clone-sweep)
+    )
   (when *compact-actors*
     (if (and (= *compact-actors* 'debug) (= (-> *nk-dead-pool* alive-list prev) (-> *nk-dead-pool* first-gap)))
         (churn *nk-dead-pool* 1)

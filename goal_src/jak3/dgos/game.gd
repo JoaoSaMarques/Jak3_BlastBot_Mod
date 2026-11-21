@@ -511,6 +511,9 @@
   "mh-wasp.o" ;; added - metalhead wasp, so enemy clones of metalheads can be wasps everywhere
   "neo-grenadier.o" ;; added - neo metalhead grenadier (normally only in SEA), so enemy clones of metalheads can be grenadiers everywhere
   "neo-juicer.o" ;; added - neo metalhead juicer (normally only in SEA)
+  "mantis.o" ;; added - mantis (normally only in STAA / VOCA)
+  "spyder.o" ;; added - spyder (normally only in STAA)
+  "flamer-lava.o" ;; added - flamer (normally only in VOCA); needs the hover code above
   "sentinel-ally.o" ;; added - sentinel turrets for the Gyro Burster (must be after spydroid-ally.o, before mod-common-functions.o)
   "roboguard-ally.o" ;; added - allied roboguard for the Needle Lazer (must be after roboguard.o, before blastbot-ordnance.o)
   "bombbot-ally.o" ;; added - allied bombbot for the Mass Inverter (must be after roboguard-ally.o and bombbot.o, before blastbot-ordnance.o)
@@ -540,6 +543,13 @@
     "kg-debris-ag.go" ;; added - the hover guard explosion debris
     "neo-grenadier-ag.go" ;; added - the neo grenadier art (normally only in SEN)
     "neo-juicer-ag.go" ;; added - the neo juicer art (normally only in SEN)
+    "mantis-ag.go" ;; added - mantis art (normally only in LPTRL / VOCA)
+    "spyder-ag.go" ;; added - spyder art (normally only in LPTRL)
+    "flamer-lava-ag.go" ;; added - flamer art (normally only in TEMA / VOCA)
+    "tpage-740.go" ;; added - the 4 texture pages of SEA.DGO (the sewer): the wasp and hover guard textures and their particle textures
+    "tpage-741.go" ;; added
+    "tpage-800.go" ;; added
+    "tpage-1411.go" ;; added
     "kg-flying-turret-ag.go"
     "cty-homing-missile-ag.go"
     "shield-sphere-ag.go"

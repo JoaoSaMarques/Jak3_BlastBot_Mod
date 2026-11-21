@@ -7,6 +7,10 @@
 
 (define-extern *nav-network* nav-network)
 
+;; mod: smallest radius of the avoidance sphere every hover enemy registers in the nav network, in game units (4096 = 1 meter).
+;; Stock is 4096 (1 m), so hover enemies pile up in nearly the same spot. A bigger value keeps them further apart (2-5 m looks right).
+(define *hover-min-separation* 12288.0)
+
 ;; DECOMP BEGINS
 
 (deftype nav-network-control (process)
@@ -784,7 +788,7 @@
     (set! (-> (the-as hover-nav-sphere a3-2) timer) (seconds 0.5))
     (when arg1
       (set! (-> (the-as hover-nav-sphere a3-2) sphere quad) (-> arg1 world-sphere quad))
-      (set! (-> (the-as hover-nav-sphere a3-2) sphere r) (fmax 4096.0 (-> (the-as hover-nav-sphere a3-2) sphere r)))
+      (set! (-> (the-as hover-nav-sphere a3-2) sphere r) (fmax *hover-min-separation* (-> (the-as hover-nav-sphere a3-2) sphere r)))
       )
     )
   0

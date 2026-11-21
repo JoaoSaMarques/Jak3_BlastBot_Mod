@@ -409,6 +409,9 @@
        (set! (-> this root penetrated-by) (get-penetrated-by this))
        (vector-copy! (-> this root trans) (-> s5-1 position))
        (quaternion-copy! (-> this root quat) (-> s5-1 rotation))
+       (if (not (logtest? (-> this flags) (citizen-flag in-mission in-formation)))
+           (city-variant-spawn this)
+           )
        (vector-copy! (-> this root transv) (-> s5-1 velocity))
        (let ((a0-46 (-> s5-1 nav-mesh)))
          (when a0-46

@@ -22,7 +22,7 @@
 (define *level-text-file-load-flag* #t)
 
 (when (zero? (-> *common-text-heap* base))
-  (kheap-alloc *common-text-heap* (* 128 1024))
+  (kheap-alloc *common-text-heap* (* 256 1024)) ;; mod: was 128 KB, the text file is bigger than that now ("Game text heap overrun!")
 )
 
 (kmemclose)
