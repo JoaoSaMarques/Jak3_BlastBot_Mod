@@ -91,13 +91,25 @@
      0.5
      )
     ((logtest? (process-mask metalhead) (-> arg0 mask))
-     -0.01
+     ;; the metalheads are the other faction: *enemy-faction-hatred* (enemy.gc), the stock -0.01 while *enemy-faction-fight* is #f
+     (if *enemy-faction-fight*
+         *enemy-faction-hatred*
+         -0.01
+         )
      )
     ((= (-> arg0 type) target)
-     0.3
+     ;; Jak takes priority inside *enemy-priority-range*
+     (if (and *enemy-faction-fight* (enemy-in-priority-range? this arg0))
+         (+ 0.3 *enemy-priority-hatred-bonus*)
+         0.3
+         )
      )
     ((= (-> arg0 type symbol) 'blast-bot-player)
-     *blast-bot-hatred*
+     ;; the bot: *blast-bot-hatred* inside *enemy-priority-range*, *enemy-priority-far-hatred* outside it
+     (if (or (not *enemy-faction-fight*) (enemy-in-priority-range? this arg0))
+         *blast-bot-hatred*
+         *enemy-priority-far-hatred*
+         )
      )
     ((logtest? (process-mask civilian) (-> arg0 mask))
      0.02

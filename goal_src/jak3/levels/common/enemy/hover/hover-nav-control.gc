@@ -1417,6 +1417,8 @@
 (define *hover-direct-fly* #t)
 ;; speed of that straight flight, as a factor of the hover's max-speed
 (define *hover-direct-fly-speed* 1.0)
+;; how hard hovers flying straight push away from each other inside *hover-min-separation*, as a factor of their max-speed (0 = off)
+(define *hover-direct-fly-avoid* 1.0)
 
 ;; mod: the stock hover nav only moves a hover along its nav-edge graph, so off the graph (or with a target off the graph) it just hangs there.
 ;; Fly straight at the destination instead (the root's transv is integrated with collision afterwards by hover-nav-control-method-13).
@@ -1436,6 +1438,32 @@
              )
             (else
               (vector-reset! (-> this root transv))
+              )
+            )
+          )
+        ;; the direct flight above sends every hover to the same point and ignores the avoidance spheres of the nav-network, so they piled up
+        ;; inside each other. Push away from every other sphere that is closer than *hover-min-separation*.
+        (when (< 0.0 *hover-direct-fly-avoid*)
+          (let ((own (process->handle (-> this root process)))
+                (node (the-as hover-nav-sphere (-> (-> this nav) sphere-list)))
+                )
+            (while node
+              (when (!= (-> node handle) own)
+                (let* ((dx (- (-> this root trans x) (-> node sphere x)))
+                       (dy (- (-> this root trans y) (-> node sphere y)))
+                       (dz (- (-> this root trans z) (-> node sphere z)))
+                       (dist (sqrtf (+ (* dx dx) (* dy dy) (* dz dz))))
+                       )
+                  (when (and (< 1.0 dist) (< dist *hover-min-separation*))
+                    (let ((push (/ (* *hover-direct-fly-avoid* (-> this params max-speed) (- 1.0 (/ dist *hover-min-separation*))) dist)))
+                      (+! (-> this root transv x) (* dx push))
+                      (+! (-> this root transv y) (* dy push))
+                      (+! (-> this root transv z) (* dz push))
+                      )
+                    )
+                  )
+                )
+              (set! node (the-as hover-nav-sphere (-> node next)))
               )
             )
           )
@@ -1782,6 +1810,11 @@
     (let ((net (new 'global 'nav-network)))
       (hover-nav-alloc-global! net 64 80)
       (set! *nav-network* net)
+      ;; mod: a level's nav-network gets a nav-network-control process (init-by-other! spawns it when it is given a level). Its idle post runs
+      ;; nav-network-method-28 every frame, which moves every hover's avoidance sphere to the hover and drops the ones that stopped refreshing.
+      ;; The global network above is made without a level, so nothing ever ran that: the spheres stayed where they were registered (zeroed,
+      ;; radius 0) and never expired, and no hover could see any other. Spawn the process here, under the entity pool so it outlives the hover.
+      (process-spawn nav-network-control net (the-as level #f) :name "nav-network-control" :to *entity-pool*)
       )
     )
   0

@@ -26,7 +26,8 @@ using namespace iop;
 // LOADER will load soundbanks, and can take some time to complete - likely why it is moved
 // into its own RPC, to avoid having soundbank loads block playback of other sounds.
 
-constexpr int kPlayerBufSize = 0x50 * 128;
+// mod: must be the same number of commands as the sound queue created in gsound.gc (*sound-player-rpc*), it was 128
+constexpr int kPlayerBufSize = 0x50 * 512;
 static uint8_t s_anRPC_PlayerBuf[kPlayerBufSize];
 
 constexpr int kLoaderBufSize = 0x50;

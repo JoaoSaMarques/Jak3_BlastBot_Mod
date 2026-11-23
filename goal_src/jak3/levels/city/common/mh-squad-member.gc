@@ -68,16 +68,28 @@
      0.5
      )
     ((= (-> arg0 type) target)
-     0.49
+     ;; Jak takes priority inside *enemy-priority-range*
+     (if (and *enemy-faction-fight* (enemy-in-priority-range? this arg0))
+         (+ 0.49 *enemy-priority-hatred-bonus*)
+         0.49
+         )
      )
     ((= (-> arg0 type symbol) 'blast-bot-player)
-     *blast-bot-hatred*
+     ;; the bot: *blast-bot-hatred* inside *enemy-priority-range*, *enemy-priority-far-hatred* outside it
+     (if (or (not *enemy-faction-fight*) (enemy-in-priority-range? this arg0))
+         *blast-bot-hatred*
+         *enemy-priority-far-hatred*
+         )
      )
     ((logtest? (process-mask civilian) (-> arg0 mask))
      0.2
      )
     ((logtest? (process-mask kg-robot) (-> arg0 mask))
-     -0.01
+     ;; the KG robots are the other faction: *enemy-faction-hatred* (enemy.gc), the stock -0.01 while *enemy-faction-fight* is #f
+     (if *enemy-faction-fight*
+         *enemy-faction-hatred*
+         -0.01
+         )
      )
     ((and (logtest? (process-mask vehicle) (-> arg0 mask)) (not (logtest? (process-mask enemy) (-> arg0 mask))))
      0.01

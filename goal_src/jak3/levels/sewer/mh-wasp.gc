@@ -60,7 +60,7 @@
   )
 
 (defpart 5043
-  :init-specs ((:texture (explosion-wave sewa-sprite))
+  :init-specs ((:texture (explosion-nebula level-default-sprite))
     (:num 2.0 0.2)
     (:scale-x (meters 1) (meters 1))
     (:rot-z (degrees 0) (degrees 3600) :store)
@@ -276,7 +276,7 @@
   )
 
 (defpart 5040
-  :init-specs ((:texture (flamingstick sewa-sprite))
+  :init-specs ((:texture (specs level-default-sprite))
     (:num 4.0 2.0)
     (:scale-x (meters 0.2) (meters 0.5))
     (:rot-x 4)

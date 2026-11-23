@@ -662,6 +662,33 @@
   (go-virtual active)
   )
 
+(defmethod deactivate ((this spy-bot-player))
+  "Whatever removes the droid from outside (scene change, level unload, a kill), L2 goes back to normal.
+   spybot-end / spybot-nova-end clear the flags before they deactivate it, so this only does anything for the other paths."
+  (when (or *blast-bot-spy-active* *spybot-nova-active*)
+    (let ((bot (blast-bot-find)))
+      (when (and (nonzero? (-> this jak-held)) *target* (not bot))
+        (send-event *target* 'end-mode 'grab)
+        )
+      (when *camera*
+        (cond
+          (bot
+            (send-event *camera* 'change-target bot)
+            )
+          (*target*
+            (send-event *camera* 'change-target *target*)
+            )
+          )
+        )
+      )
+    (format 0 "Spy bot: removed from outside, L2 state reset~%")
+    (set! *blast-bot-spy-active* #f)
+    (set! *spybot-nova-active* #f)
+    )
+  (call-parent-method this)
+  (none)
+  )
+
 ;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; L2: launch / summon
 ;;;;;;;;;;;;;;;;;;;;;;;;;;
@@ -785,6 +812,12 @@
 
 (defun spybot-toggle ()
   ;; L2
+  ;; no droid = nothing for these flags to wait for. A stale *spybot-nova-active* made L2 do nothing at all, and a stale
+  ;; *blast-bot-spy-active* ate the first press and kept the bot idle.
+  (when (not (spybot-find))
+    (set! *spybot-nova-active* #f)
+    (set! *blast-bot-spy-active* #f)
+    )
   (cond
     (*spybot-nova-active*
       ;; the Super Nova droid is out: nothing to launch or summon

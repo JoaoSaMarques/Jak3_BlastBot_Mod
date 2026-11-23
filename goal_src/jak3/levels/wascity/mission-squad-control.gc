@@ -7,6 +7,32 @@
 
 ;; DECOMP BEGINS
 
+;; ---- faction fighting in mission squads (knobs and helpers: enemy.gc) ----
+(defun mission-faction-member? ((arg0 process))
+  "#t when the process is a metalhead or a KG robot (and faction fighting is on)."
+  (and arg0 *enemy-faction-fight* (nonzero? (enemy-clone-faction (-> arg0 type))))
+  )
+
+(defun mission-faction-hostile? ((arg0 process) (arg1 process))
+  "#t when the two processes belong to the two different factions."
+  (and arg0 arg1 (enemy-faction-hostile? (the-as enemy arg0) arg1))
+  )
+
+;; stands in for a hatred-table entry between two hostile factions that have none. Spread out on purpose: a low
+;; attacker-scale makes a unit that is already being attacked less attractive, and the distance scale makes near ones better.
+;; (the field names are the ones this file uses on city-hatred-info; the hatred itself is refreshed from *enemy-faction-hatred* on every use)
+(define *enemy-faction-hatred-info*
+  (let ((info (new 'global 'city-hatred-info)))
+    (set! (-> info hatred) *enemy-faction-hatred*)
+    (set! (-> info attacker-scale) 0.2)
+    (set! (-> info dist-scale) 0.2)
+    (set! (-> info hatred-dist) 40960.0)
+    (set! (-> info max-consider-dist) 245760.0)
+    (set! (-> info flags) (city-hatred-info-flag))
+    info
+    )
+  )
+
 (defmethod init! ((this mission-squad-control) (arg0 int) (arg1 int) (arg2 int))
   (set! arg0 (* arg0 5))
   (set! (-> this attackers) (new 'loading-level 'city-attacker-array arg0))
@@ -132,7 +158,9 @@
                    (not (logtest? (-> s2-0 flags) (city-attacker-info-flag cai3)))
                    (-> this attacker-cache data s3-0 attackable?)
                    )
-          (let ((v1-11 -1))
+          (let ((v1-11 -1)
+                (fac-hostile #f)
+                )
             (if (-> arg0 hatred-map-callback)
                 (set! v1-11 ((-> arg0 hatred-map-callback) (handle->process (-> arg0 proc)) s2-0))
                 )
@@ -144,8 +172,23 @@
                         )
                       )
                 )
+            ;; faction fighting: no table entry for this pair, but they are hostile factions -> stand-in entry.
+            ;; A pair the table does have (even a disabled one) is left alone, so scripts can still veto it.
+            (when (and (<= v1-11 0)
+                       *enemy-faction-fight*
+                       (mission-faction-hostile? (handle->process (-> arg0 proc)) (handle->process (-> s2-0 proc)))
+                       )
+              (set! fac-hostile #t)
+              (set! (-> *enemy-faction-hatred-info* hatred) *enemy-faction-hatred*)
+              (set! v1-11 1)
+              )
             (when (> v1-11 0)
-              (let ((s1-0 (-> this hatred-vals data v1-11)))
+              (let ((s1-0 (if fac-hostile
+                              *enemy-faction-hatred-info*
+                              (-> this hatred-vals data v1-11)
+                              )
+                          )
+                    )
                 (when (and (not (logtest? (-> s1-0 flags) (city-hatred-info-flag chi0)))
                            (or (not (-> arg0 callback)) ((-> arg0 callback) (handle->process (-> arg0 proc)) s2-0))
                            )
@@ -189,6 +232,22 @@
                           (if (= s3-0 (-> arg0 enemy-index))
                               (set! f0-7 (* 2.0 f0-7))
                               )
+                          ;; faction fighting (faction members only): the target (the bot, else Jak) inside *enemy-priority-range*
+                          ;; beats everything; outside it, its score is scaled down so the factions go for each other first
+                          (when (and *enemy-faction-fight*
+                                     (= s3-0 (-> this target-attacker self-index))
+                                     (mission-faction-member? (handle->process (-> arg0 proc)))
+                                     )
+                            (if (< (vector-vector-xz-distance
+                                     (-> this attacker-cache data (-> arg0 self-index) pos)
+                                     (-> this attacker-cache data s3-0 pos)
+                                     )
+                                   *enemy-priority-range*
+                                   )
+                                (set! f0-7 (+ f0-7 *enemy-priority-bonus*))
+                                (set! f0-7 (* f0-7 *enemy-priority-far-scale*))
+                                )
+                            )
                           (when (< f30-0 f0-7)
                             (set! f30-0 f0-7)
                             (set! gp-0 s3-0)
@@ -275,6 +334,11 @@
                                     )
                                   )
                                 (-> a1-9 hatred-map-callback)
+                                ;; faction members with no table entry keep re-checking, so the bot can take over once it is in range
+                                (and *enemy-faction-fight*
+                                     (<= a0-29 0)
+                                     (mission-faction-member? (handle->process (-> a1-9 proc)))
+                                     )
                                 )
                             )
                           )

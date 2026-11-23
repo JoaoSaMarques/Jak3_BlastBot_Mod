@@ -23,6 +23,69 @@
                                )
   )
 
+;; ---------------------------------------------------------------------------------------------------------------
+;; faction fighting: metalheads and KG robots are hostile to each other (the factions are the ones of enemy-clone-faction below)
+;; ---------------------------------------------------------------------------------------------------------------
+;; #t = the two factions fight each other, #f = stock behaviour (everything below is skipped)
+(define *enemy-faction-fight* #t)
+
+;; squad members (kg-squad-member.gc / mh-squad-member.gc): how much they hate a unit of the other faction.
+;; For comparison: Jak 0.3 (KG) / 0.49 (metalheads), guards 0.5, civilians 0.02 / 0.2
+(define *enemy-faction-hatred* 0.55)
+
+;; Jak and the bot take priority over the other faction while they are this close to the enemy (game units, 4096 = 1 m)
+(define *enemy-priority-range* (meters 20.0))
+
+;; find-best-focus / get-awareness-of-proc: taken off the rating (= distance, lower is better) of a noticed Jak or bot
+;; inside *enemy-priority-range*; far bigger than any distance, so it beats the other faction's units wherever they are
+(define *enemy-priority-bonus* 1000000.0)
+
+;; squad members: added to Jak's hatred while he is inside *enemy-priority-range*
+(define *enemy-priority-hatred-bonus* 1.0)
+
+;; squad members: hatred of the bot while it is OUTSIDE *enemy-priority-range* (inside it is *blast-bot-hatred*), so
+;; that out there the factions go for each other first and only fall back to the bot when nothing else is around
+(define *enemy-priority-far-hatred* 0.2)
+
+;; mission squads (mission-squad-control.gc): the score of Jak / the bot as a target is multiplied by this while it is
+;; OUTSIDE *enemy-priority-range* (inside it, *enemy-priority-bonus* is added to the score instead)
+(define *enemy-priority-far-scale* 0.5)
+
+(define-extern enemy-clone-faction (function type int))
+
+(defun enemy-faction-hostile? ((arg0 enemy) (arg1 process))
+  "#t when arg0 and arg1 are both in a faction (1 = metalheads, 2 = KG robots) and it is not the same one."
+  (and *enemy-faction-fight*
+       (let ((fa (enemy-clone-faction (-> arg0 type)))
+             (fb (enemy-clone-faction (-> arg1 type)))
+             )
+         (and (nonzero? fa) (nonzero? fb) (!= fa fb))
+         )
+       )
+  )
+
+(defun enemy-priority-type? ((arg0 process))
+  "#t for Jak and the bot: the targets that take priority over the other faction when they are close."
+  (let ((sym (-> arg0 type symbol)))
+    (or (= sym 'target) (= sym 'blast-bot-player))
+    )
+  )
+
+(defun enemy-distance-to-proc ((arg0 enemy) (arg1 process))
+  "Distance from the enemy to the process (a huge number when the process has no position)."
+  (let ((pfoc (as-type arg1 process-focusable)))
+    (if pfoc
+        (vector-vector-distance (get-trans pfoc 0) (-> arg0 root trans))
+        409600000.0
+        )
+    )
+  )
+
+(defun enemy-in-priority-range? ((arg0 enemy) (arg1 process))
+  "#t when the process is closer to the enemy than *enemy-priority-range*."
+  (< (enemy-distance-to-proc arg0 arg1) *enemy-priority-range*)
+  )
+
 (defmethod relocate ((this enemy) (offset int))
   (if (nonzero? (-> this neck))
       (&+! (-> this neck) offset)
@@ -139,7 +202,7 @@
 (defmethod can-focus-on? ((this enemy) (arg0 process-focusable))
   "Check that this enemy can focus on the given focusable.
    This reuses the collide bitmask, but isn't actually a collision."
-  (and arg0 (!= this arg0) (collide-spec-match? (-> this focus) arg0))
+  (and arg0 (!= this arg0) (or (collide-spec-match? (-> this focus) arg0) (enemy-faction-hostile? this arg0)))
   )
 
 (defmethod get-search-info-flag ((this enemy))
@@ -1354,10 +1417,8 @@
     ((= arg0 9) #t)
     ;; neo-grenadier.o, neo-juicer.o and their art are in the always-loaded group in game.gd now
     ((or (= arg0 10) (= arg0 11)) #t)
-    ;; mantis (STAA, VOCA), spyder (STAA) and flamer-lava (VOCA) are only in those levels' DGOs, not in game.gd (yet)
-    ((= arg0 12) (or (enemy-clone-level-loaded? 'staa) (enemy-clone-level-loaded? 'voca)))
-    ((= arg0 13) (enemy-clone-level-loaded? 'staa))
-    ((= arg0 14) (enemy-clone-level-loaded? 'voca))
+    ;; mantis, spyder and flamer-lava (code and art) are in the always-loaded group in game.gd now
+    ((or (= arg0 12) (= arg0 13) (= arg0 14)) #t)
     ;; metalhead-flitter.o is in CWI.DGO, the city-wide level
     ((= arg0 8) (enemy-clone-level-loaded? 'ctywide))
     (else (enemy-clone-level-loaded? 'ctypesc))
@@ -1495,7 +1556,47 @@
 ;; metalheads, a robo-hover for the KG. They are spawned the same way as the enemy clones, with the placeholder entity from entity.gc, are counted in
 ;; the clone list (*enemy-clone-max*) and are removed again when they are 250 m from the camera. Hover enemies need no nav-mesh, so no mesh setup here.
 ;; *city-variant-chance* is the chance per activated citizen, 0.0 = off.
-(define *city-variant-chance* 0.0)
+(define *city-variant-chance* 0.2)
+
+(define-extern *neo-grenadier-nav-enemy-info* nav-enemy-info)
+(define-extern *neo-juicer-nav-enemy-info* nav-enemy-info)
+(define-extern *mantis-nav-enemy-info* nav-enemy-info)
+(define-extern *spyder-nav-enemy-info* nav-enemy-info)
+(define-extern *flamer-lava-nav-enemy-info* nav-enemy-info)
+
+;; the variant that goes with a citizen of this faction (1 = metalheads, 2 = KG), #f for none
+(defun city-variant-pick ((faction int))
+  (let ((n (min 5 (the int (* (rand-vu) 6)))))
+    (the-as type (cond
+                   ((= faction 1)
+                    (cond
+                      ((= n 0) mh-wasp)
+                      ((= n 1) flamer-lava)
+                      ((= n 2) neo-grenadier)
+                      ((= n 3) neo-juicer)
+                      ((= n 4) mantis)
+                      (else spyder)
+                      )
+                    )
+                   ((= faction 2) robo-hover)
+                   (else #f)
+                   )
+            )
+    )
+  )
+
+;; the nav-enemy-info of the variants that walk on a nav-mesh (the hover ones have none)
+(defun city-variant-nav-info ((ctype type))
+  (the-as nav-enemy-info (cond
+                           ((= ctype neo-grenadier) *neo-grenadier-nav-enemy-info*)
+                           ((= ctype neo-juicer) *neo-juicer-nav-enemy-info*)
+                           ((= ctype mantis) *mantis-nav-enemy-info*)
+                           ((= ctype spyder) *spyder-nav-enemy-info*)
+                           ((= ctype flamer-lava) *flamer-lava-nav-enemy-info*)
+                           (else #f)
+                           )
+                )
+  )
 
 (defun city-variant-spawn ((arg0 process-drawable))
   (when (and (< 0.0 *city-variant-chance*)
@@ -1503,15 +1604,7 @@
              (< (the-as int (enemy-clone-live-count)) *enemy-clone-max*)
              )
     (let* ((faction (the-as int (enemy-clone-faction (-> arg0 type))))
-           (ctype (the-as type (if (= faction 1)
-                                   mh-wasp
-                                   (if (= faction 2)
-                                       robo-hover
-                                       #f
-                                       )
-                                   )
-                          )
-                  )
+           (ctype (city-variant-pick faction))
            )
       (when ctype
         (let ((slot 0))
@@ -1519,33 +1612,53 @@
             (+! slot 1)
             )
           (when (< slot 2048)
-            (let ((params (new 'stack-no-clear 'enemy-init-by-other-params)))
+            (let ((params (new 'stack-no-clear 'enemy-init-by-other-params))
+                  (hover? (enemy-clone-hover? ctype))
+                  (nav-info (city-variant-nav-info ctype))
+                  )
               (vector-copy! (-> params trans) (-> arg0 root trans))
               (+! (-> params trans x) (* 24576.0 (- (rand-vu) 0.5)))
               (+! (-> params trans z) (* 24576.0 (- (rand-vu) 0.5)))
-              (+! (-> params trans y) *enemy-clone-hover-height*)
-              (quaternion-copy! (-> params quat) (-> arg0 root quat))
-              (vector-copy! (-> *city-variant-entity* trans) (-> params trans))
-              ;; process-entity-set! takes the level of the new process from (-> entity extra level). The placeholder entity has none, and a
-              ;; process without a level crashes in initialize-skeleton, so give it the level of the citizen this variant belongs to.
-              (set! (-> (-> *city-variant-entity* extra) level)
-                    (if (and (-> arg0 level) (nonzero? (-> arg0 level)))
-                        (-> arg0 level)
-                        (level-get *level* 'ctywide)
-                        )
+              (if hover?
+                  (+! (-> params trans y) *enemy-clone-hover-height*)
+                  )
+              ;; the variants that walk need a real nav-mesh: the nearest one of the city at the spawn point. No mesh there, no variant.
+              (let ((mesh (if nav-info
+                              (find-nearest-nav-mesh (-> params trans) (the-as float #x7f800000))
+                              #f
+                              )
+                          )
                     )
-              (set! (-> params entity) *city-variant-entity*)
-              (set! (-> params directed?) #f)
-              (set! (-> params no-initial-move-to-ground?) #t)
-              (set! (-> params art-level) #f)
-              (let* ((info (entity-info-lookup ctype))
-                     (clone (get-process *default-dead-pool* ctype (if info (-> info heap-size) #x4000) 0))
-                     )
-                (when clone
-                  (set! *enemy-clone-used* #t)
-                  ((method-of-object clone activate) clone *entity-pool* "enemy-clone" *scratch-memory-top*)
-                  (set! (-> *enemy-clone-list* handles slot) (process->handle clone))
-                  (run-now-in-process clone enemy-init-by-other arg0 params)
+                (when (or (not nav-info) mesh)
+                  (if nav-info
+                      (set! (-> nav-info nav-mesh) (the-as nav-mesh mesh))
+                      )
+                  (quaternion-copy! (-> params quat) (-> arg0 root quat))
+                  (vector-copy! (-> *city-variant-entity* trans) (-> params trans))
+                  ;; gems dropped by the variant read (-> entity etype), a placeholder entity without a type crashes them (type-type? on 0)
+                  (set! (-> *city-variant-entity* etype) ctype)
+                  ;; process-entity-set! takes the level of the new process from (-> entity extra level). The placeholder entity has none, and a
+                  ;; process without a level crashes in initialize-skeleton, so give it the level of the citizen this variant belongs to.
+                  (set! (-> (-> *city-variant-entity* extra) level)
+                        (if (and (-> arg0 level) (nonzero? (-> arg0 level)))
+                            (-> arg0 level)
+                            (level-get *level* 'ctywide)
+                            )
+                        )
+                  (set! (-> params entity) *city-variant-entity*)
+                  (set! (-> params directed?) #f)
+                  (set! (-> params no-initial-move-to-ground?) hover?)
+                  (set! (-> params art-level) #f)
+                  (let* ((info (entity-info-lookup ctype))
+                         (clone (get-process *default-dead-pool* ctype (if info (-> info heap-size) #x4000) 0))
+                         )
+                    (when clone
+                      (set! *enemy-clone-used* #t)
+                      ((method-of-object clone activate) clone *entity-pool* "enemy-clone" *scratch-memory-top*)
+                      (set! (-> *enemy-clone-list* handles slot) (process->handle clone))
+                      (run-now-in-process clone enemy-init-by-other arg0 params)
+                      )
+                    )
                   )
                 )
               )
@@ -1740,6 +1853,44 @@
           )
         )
       )
+    ;; faction fighting: the other faction is not in the focus mask (jak / bot / vehicles), so scan it separately.
+    ;; Only members of a faction do this (metalheads <-> KG robots, see enemy-clone-faction).
+    (when (and *enemy-faction-fight* (nonzero? (enemy-clone-faction (-> this type))))
+      (let ((fl-0 (-> *collide-hit-by-player-list* alive-list next0)))
+        (let ((fl-1 (-> fl-0 next0)))
+          (while (!= fl-0 (-> *collide-hit-by-player-list* alive-list-end))
+            (let ((fl-2 (as-type (-> (the-as collide-shape (-> (the-as connection fl-0) param1)) process) process-focusable)))
+              (if (and fl-2
+                       (not (logtest? (-> (the-as process-focusable fl-2) focus-status) (focus-status disable dead)))
+                       (!= this fl-2)
+                       (enemy-faction-hostile? this fl-2)
+                       )
+                  (get-awareness-of-proc this (the-as process-focusable fl-2) gp-0)
+                  )
+              )
+            (set! fl-0 fl-1)
+            (set! fl-1 (-> fl-1 next0))
+            )
+          )
+        )
+      (let ((fl-3 (-> *collide-hit-by-others-list* alive-list next0)))
+        (let ((fl-4 (-> fl-3 next0)))
+          (while (!= fl-3 (-> *collide-hit-by-others-list* alive-list-end))
+            (let ((fl-5 (as-type (-> (the-as collide-shape (-> (the-as connection fl-3) param1)) process) process-focusable)))
+              (if (and fl-5
+                       (not (logtest? (-> (the-as process-focusable fl-5) focus-status) (focus-status disable dead)))
+                       (!= this fl-5)
+                       (enemy-faction-hostile? this fl-5)
+                       )
+                  (get-awareness-of-proc this (the-as process-focusable fl-5) gp-0)
+                  )
+              )
+            (set! fl-3 fl-4)
+            (set! fl-4 (-> fl-4 next0))
+            )
+          )
+        )
+      )
     (let ((s4-1 (-> gp-0 proc)))
       (when s4-1
         (set-focus! this (the-as process-focusable s4-1) (modify-awareness this (-> gp-0 aware)))
@@ -1813,10 +1964,27 @@
           )
         )
       (when arg1
-        (when (and (>= (the-as int aware) (the-as int (-> arg1 aware))) (< f30-0 (-> arg1 rating)))
-          (set! (-> arg1 aware) (the-as enemy-aware aware))
-          (set! (-> arg1 rating) f30-0)
-          (set! (-> arg1 proc) arg0)
+        ;; priority (faction members only): a noticed Jak / bot inside *enemy-priority-range* gets *enemy-priority-bonus*
+        ;; taken off its rating, which makes it negative. A negative rating marks a priority pick: it wins whatever the
+        ;; awareness of the current best is, and nothing else can replace it except a closer priority target.
+        (let ((f0-9 (if (and *enemy-faction-fight*
+                             (< 1 (the-as int aware))
+                             (< f30-0 *enemy-priority-range*)
+                             (enemy-priority-type? arg0)
+                             (nonzero? (enemy-clone-faction (-> this type)))
+                             )
+                        (- f30-0 *enemy-priority-bonus*)
+                        f30-0
+                        )
+                    )
+              )
+          (when (and (or (< f0-9 0.0) (>= (the-as int aware) (the-as int (-> arg1 aware))))
+                     (< f0-9 (-> arg1 rating))
+                     )
+            (set! (-> arg1 aware) (the-as enemy-aware aware))
+            (set! (-> arg1 rating) f0-9)
+            (set! (-> arg1 proc) arg0)
+            )
           )
         )
       (the-as enemy-aware aware)

@@ -61,6 +61,9 @@
 (define *ahud-hud-handle* (the-as handle #f))
 (define *ahud-hud-retry* (the-as time-frame 0))
 (define *ahud-hud-born* (the-as time-frame 0))
+;; #t = say why there is no box hud, at most every 5 s, while it is missing (turn off once the scene bug is found)
+(define *ahud-why* #t)
+(define *ahud-why-time* (the-as time-frame 0))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; One coloured rectangle on a hud sprite
@@ -333,6 +336,14 @@
 (defun blast-ally-hud-update ((owner process))
   (when *ahud-enabled*
     (ahud-count-allies owner)
+    ;; the retry / born times are absolute clock values: if the clock is reset (some scene transitions and restarts do that), a retry time
+    ;; from before it lies far in the future and nothing is spawned until the clock catches up
+    (when (> *ahud-hud-retry* (+ (current-time) (seconds 4)))
+      (set! *ahud-hud-retry* (the-as time-frame 0))
+      )
+    (when (> *ahud-hud-born* (current-time))
+      (set! *ahud-hud-born* (current-time))
+      )
     ;; The box hud is only wanted while Jak sits in the bot (target-grab-ride) and no cutscene stream is loading / playing.
     ;; In the flut / pilot states and during scenes (Flut Flut lizard pen) the gui engine is needed by the scene-player and
     ;; the talker; a hud spawned then can not connect ("could not connection blast-ally-hud to gui engine"), dies, is respawned
@@ -349,6 +360,11 @@
         )
       (when (not ok)
         (set! *ahud-hud-retry* (+ (current-time) (seconds 2)))
+        )
+      (when (and *ahud-why* (not (handle->process *ahud-hud-handle*)) (>= (current-time) *ahud-why-time*))
+        (set! *ahud-why-time* (+ (current-time) (seconds 5)))
+        (format 0 "Ally HUD: no box hud (ok ~A, jak state ~A, stream ~A, retry ~D, now ~D)~%"
+                ok jst (-> *art-control* active-stream) *ahud-hud-retry* (current-time))
         )
       ;; a hud that is still hidden 2 seconds after it was spawned, while it should be showing, is stuck: remove it (a new one is spawned later)
       (let ((stuck (handle->process *ahud-hud-handle*)))
