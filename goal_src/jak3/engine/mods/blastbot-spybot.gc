@@ -38,6 +38,7 @@
 (define *spybot-nova-fallback* 3.0)    ;; Super Nova: the droid keeps Jak until the new bot is there; if none shows up this long after the respawn time, it releases him
 
 (define-extern spybot-end (function symbol none))
+(define-extern spybot-skel (function skeleton-group))
 (define-extern spybot-nova-end (function none))
 (define *spybot-nova-active* #f)       ;; #t from the Super Nova until its droid is removed (L2 is ignored meanwhile)
 
@@ -620,7 +621,7 @@
   (vector-copy! (-> self root trans) pos)
   (quaternion-vector-angle! (-> self root quat) *up-vector* yaw)
   (set-vector! (-> self root scale) *spybot-scale* *spybot-scale* *spybot-scale* 1.0)
-  (initialize-skeleton self skel-spydroid-orig (the-as pair 0))
+  (initialize-skeleton self (spybot-skel) (the-as pair 0))
   (set! (-> self yaw) yaw)
   (set! (-> self vy) 0.0)
   (set! (-> self anim-mode) 0)
@@ -660,6 +661,17 @@
       )
     )
   (go-virtual active)
+  )
+
+;; The skeleton group is looked up by name in the levels that are loaded right now, the same way the stock code (and robo-hover.gc /
+;; the shield) does it. The skel-spydroid-orig global is not used: it holds whatever the spydroid-orig.o link found at load time and
+;; was not a valid skeleton group here, which made initialize-skeleton try to load a file called "0-ag" ("art-group 0 is not a valid file").
+(defun spybot-skel ()
+  (the-as skeleton-group (art-group-get-by-name *level* "skel-spydroid-orig" (the-as (pointer level) #f)))
+  )
+
+(defun spybot-art-ready? ()
+  (if (spybot-skel) #t #f)
   )
 
 (defmethod deactivate ((this spy-bot-player))
@@ -794,7 +806,7 @@
 (defun spybot-nova-start ((owner process-drawable))
   ;; Super Nova (blast-nova-spybot-start in blastbot_guns.gc): the droid appears where the exploding bot stood. No blast bot
   ;; is involved, so this does not touch *blast-bot-spy-active*.
-  (when (not (spybot-find))
+  (when (and (not (spybot-find)) (spybot-art-ready?))
     (let ((pos *spybot-pos*)
           (yaw (quaternion-y-angle (-> owner root quat)))
           )
@@ -819,6 +831,9 @@
     (set! *blast-bot-spy-active* #f)
     )
   (cond
+    ((not (spybot-art-ready?))
+      (format 0 "Spy bot: the spydroid model is not loaded in this level, not launching~%")
+      )
     (*spybot-nova-active*
       ;; the Super Nova droid is out: nothing to launch or summon
       (format 0 "Spy bot: Super Nova droid is out~%")

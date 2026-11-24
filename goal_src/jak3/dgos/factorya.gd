@@ -6,7 +6,7 @@
   "factory-scenes.o"
   "factoryc-manager.o"
   "factory-part.o"
-  "spydroid-orig.o"
+   ;; moved to GAME.CGO: "spydroid-orig.o"
   "tpage-536.go"
   "tpage-3011.go"
   "tpage-535.go"
