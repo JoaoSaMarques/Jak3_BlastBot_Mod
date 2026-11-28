@@ -706,6 +706,33 @@
          )
        )
      )
+    (('touched)
+     ;; the blast bot kicks the bomb away from itself on contact (any state that hands its events to this handler: ready, idle, spawn-up).
+     ;; Its own 'attack path needs the touch info of compute-intersect-info, so the bomb does it itself.
+     (when (= (-> arg0 type symbol) 'blast-bot-player)
+       (let ((bot (as-type arg0 process-drawable))
+             (gp-2 (new 'stack-no-clear 'vector))
+             )
+         (when bot
+           (vector-! gp-2 (-> self root trans) (-> bot root trans))
+           (set! (-> gp-2 y) 0.0)
+           (if (< (vector-length gp-2) 409.6)
+               (vector-z-quaternion! gp-2 (-> bot root quat))
+               )
+           (vector-copy! (-> self drop-point) (-> self root trans))
+           (vector-normalize! gp-2 102400.0)
+           (+! (-> gp-2 y) 102400.0)
+           (vector-copy! (-> self root transv) gp-2)
+           (when (zero? (-> self bomb-timer))
+             (set! (-> self bomb-timer) (the-as uint (current-time)))
+             (set! (-> self blink-timer) (the-as uint (current-time)))
+             )
+           (go-virtual fall)
+           )
+         )
+       )
+     #f
+     )
     (('combo)
      #t
      )
@@ -865,7 +892,11 @@
        #f
        )
       (('touched)
-       (if (not (type? proc target))
+       ;; the bot and its shield are Jak's side like the mech: touching them does not set the bomb off
+       (if (not (or (type? proc target)
+                    (= (-> proc type symbol) 'blast-bot-player)
+                    (= (-> proc type symbol) 'shield-sphere)
+                    ))
            (go-virtual explode)
            )
        (let ((v0-0 (the-as object (-> proc entity))))
@@ -1475,6 +1506,33 @@
   (none)
   )
 
+;; Blast bot: the beam's probe also sees the bot (its legs are 'jak'), but elec-mech only ever shocks *target*, and Jak sits inside the
+;; bot, grabbed and unhurt. So when the bot is what the beam passes through it takes the shock itself.
+(define-extern blast-bot-find (function process))
+(define *precur-laser-bot-damage* 2.0)
+(define *precur-laser-bot-radius* 24576.0)   ;; 6 m: how close the beam has to pass to the bot's centre to count as a hit
+
+(defun precur-laser-shock-bot ((arg0 vector) (arg1 vector) (arg2 float))
+  "arg0 = beam start, arg1 = beam direction, arg2 = beam length. #t when the bot was hit (and shocked)."
+  (let ((pd (as-type (blast-bot-find) process-drawable)))
+    (when pd
+      (let ((dir (new 'stack-no-clear 'vector))
+            (rel (new 'stack-no-clear 'vector))
+            (closest (new 'stack-no-clear 'vector))
+            )
+        (vector-normalize-copy! dir arg1 1.0)
+        (vector-! rel (-> pd root trans) arg0)
+        (vector+float*! closest arg0 dir (fmax 0.0 (fmin arg2 (vector-dot rel dir))))
+        (when (< (vector-vector-distance closest (-> pd root trans)) *precur-laser-bot-radius*)
+          (send-event pd 'attack #f
+                      (static-attack-info ((id (new-attack-id)) (damage *precur-laser-bot-damage*) (mode 'shock))))
+          #t
+          )
+        )
+      )
+    )
+  )
+
 (defmethod fire-beam ((this precur-laser-beam) (arg0 vector) (arg1 vector))
   (let ((sv-560 (new 'stack-no-clear 'collide-query)))
     (let ((sv-564 83968.0))
@@ -1523,7 +1581,9 @@
         (when (and (>= f30-0 0.0)
                    (>= (the-as uint (- (current-time) (the-as int (-> this last-attack-time)))) (the-as uint 600))
                    )
-          (elec-mech s3-0 (-> this attack-id))
+          (if (not (precur-laser-shock-bot arg0 arg1 sv-564))
+              (elec-mech s3-0 (-> this attack-id))
+              )
           (set! (-> this last-attack-time) (the-as uint (current-time)))
           )
         )
@@ -1540,7 +1600,9 @@
                  (>= (the-as uint (- (current-time) (the-as int (-> this last-attack-time)))) (the-as uint 600))
                  )
         (format 0 "attack-time: ~d~%" (-> this last-attack-time))
-        (elec-mech s3-1 (-> this attack-id))
+        (if (not (precur-laser-shock-bot arg0 arg1 (vector-length (-> sv-560 move-dist))))
+            (elec-mech s3-1 (-> this attack-id))
+            )
         (set! (-> this last-attack-time) (the-as uint (current-time)))
         )
       )

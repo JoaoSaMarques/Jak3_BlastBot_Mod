@@ -254,6 +254,22 @@
 (define *blast-bot-shield-size* 6.5)
 ;; Square charge speed (units/sec, 196608 = 48 m/s)
 (define *blast-bot-dash-speed* 196608.0)
+
+;; Ground pound: Square while airborne (after a jump, or after falling for at least *blast-bot-pound-air-time* seconds). The legs flip up and
+;; the body hangs for a moment, then dives; on landing the legs slam down (stomp + shake), the bot bounces a little and the legs go back to normal.
+(define *blast-bot-ground-pound* #t)         ;; #f: no ground pound
+(define *blast-bot-pound-air-time* 0.5)      ;; seconds in the air before Square counts, when the bot did not jump (fell off a ledge)
+(define *blast-bot-pound-hang-time* 0.18)    ;; seconds the body hangs with the legs flipped up before it dives
+(define *blast-bot-pound-speed* 163840.0)    ;; dive speed: 40 m/s
+(define *blast-bot-pound-radius* 32768.0)    ;; impact radius around the body: 8 m
+(define *blast-bot-pound-bounce* 3072.0)     ;; height of the bounce after the impact: 0.75 m
+(define *blast-bot-pound-recover* 0.6)       ;; seconds after the impact before another pound is possible
+(define *blast-bot-flip-up-time* 0.12)       ;; seconds the legs take to flip up
+(define *blast-bot-flip-down-time* 0.08)     ;; seconds the legs take to come down (the slam)
+(define *blast-bot-pound-state* 0)           ;; 0 idle, 1 legs up and hanging, 2 diving, 3 recovering
+(define *blast-bot-pound-time* (the-as time-frame -100000))
+(define *blast-bot-air-start* (the-as time-frame 0))   ;; when the bot left the ground (0 = on the ground)
+(define *blast-bot-flip-blend* 0.0)          ;; leg pose: 0 = normal legs, 1 = flipped up
 ;; Jak is parked in target-grab-ride, which sets the 'grabbed' focus flag. Some doors / level borders refuse to
 ;; work while it is set, so it is cleared every frame. If this causes trouble: (set! *blast-bot-clear-grabbed* #f)
 (define *blast-bot-clear-grabbed* #t)
@@ -522,6 +538,9 @@
        (!= this p)
        (not (blast-bot-spared? p))
        (not (blast-bot-ally? p))
+       ;; the precursor bomb carries the enemy mask, so the foot / dash attacks hit it with a generic 'explode and set it off: leave it
+       ;; alone, the legs punch it away instead (see the 'touched handler)
+       (not (= (-> p type symbol) 'precur-bomb))
        (not (focus-test? p inactive))
        (not (focus-test? p disable))
        (not (focus-test? p dead))
@@ -1173,6 +1192,18 @@
             )
           (vector-! diff hov cur)
           (vector+*! cur cur diff (-> this hover-blend))
+          )
+        ;; Square (dash): blend every foot toward a pose flipped up over the body
+        (when (< 0.001 *blast-bot-flip-blend*)
+          (set-vector! hov
+                       (if (< i 2) 9216.0 -9216.0)
+                       (if (or (= i 0) (= i 3)) 8192.0 6144.0)
+                       (if (or (= i 0) (= i 3)) 4096.0 -4096.0)
+                       1.0)
+          (vector-orient-by-quat! hov hov (-> this root quat))
+          (vector+! hov hov (-> this root trans))
+          (vector-! diff hov cur)
+          (vector+*! cur cur diff *blast-bot-flip-blend*)
           )
         (when (blast-bot-ride?)
           ;; Keep transition / dismount targets in sync with the actual folded feet.
@@ -2563,7 +2594,7 @@
              )
          (set! (-> this thrusting) (and hold (-> this jump-x-released) (< 0.0 (-> this jump-fuel))))
          (cond
-           ((-> this thrusting)
+           ((and (-> this thrusting) (zero? *blast-bot-pound-state*))
             (seek! (-> this jump-fuel) 0.0 (* 0.5 dt))
             (if (< (-> this jump-vy) -8192.0)
                 ;; falling too fast: brake hard down to a ~2m/s descent
@@ -2579,7 +2610,7 @@
            )
          )
        ;; steer in the air: ease the sideways velocity toward the stick direction
-       (when (-> this input-active)
+       (when (and (-> this input-active) (zero? *blast-bot-pound-state*))
          (let ((speed (-> *cpad-list* cpads 0 stick0-speed)))
            (seek! (-> this jump-vx) (* 49152.0 speed (sin (-> this input-yaw))) (* 98304.0 dt))
            (seek! (-> this jump-vz) (* 49152.0 speed (cos (-> this input-yaw))) (* 98304.0 dt))
@@ -2951,6 +2982,21 @@
 
 (define *blast-bot-dash-break-doors* #t)
 
+(defun blast-bot-precur-door-d? ((p process))
+  ;; the big round precursor door of the Precursor tour (debug label: precur-door-d-2 -> type precur-door-d), matched by type name
+  (let ((found #f)
+        (ty (-> p type))
+        )
+    (while (and (not found) ty)
+      (if (= (-> ty symbol) 'precur-door-d)
+          (set! found #t)
+          )
+      (set! ty (if (= ty (-> ty parent)) (the-as type #f) (-> ty parent)))
+      )
+    found
+    )
+  )
+
 (defun blast-bot-dark-door? ((p process))
   ;; the Dark Jak doors (debug label: rub-dark-jak-door-3 -> type rub-dark-jak-door), matched by type name
   (let ((found #f)
@@ -3014,6 +3060,16 @@
               (send-event d 'attack #f
                           (blast-bot-credit-jak!
                             (static-attack-info ((id (-> this dash-id)) (damage 6.0) (mode 'explode)))))
+              )
+            ;; precur-door-d breaks from the charge only (never from a leg touch); its sphere is huge, so the bot has to be close to it
+            (when (and d *blast-bot-dash-break-doors* (blast-bot-precur-door-d? d))
+              (let ((pd (as-type d process-drawable)))
+                (when (and pd (< (vector-vector-distance (-> this root trans) (-> pd root trans)) 81920.0))
+                  (send-event d 'attack #f
+                              (blast-bot-credit-jak!
+                                (static-attack-info ((id (-> this dash-id)) (damage 6.0) (mode 'blast-dash)))))
+                  )
+                )
               )
             (when (and d *blast-bot-dash-break-doors* (blast-bot-dark-door? d))
               (send-event d 'attack #f
@@ -3422,6 +3478,27 @@
   (none)
   )
 
+;; Platforms that move HORIZONTALLY (the rotating precur-platform-round, sliding platforms) did not take the bot with them: the vertical part
+;; works through the ground probe, the horizontal part needs the engine's rider pull, and that does not pick the bot up there.
+;; blast-bot-carry-platform below carries the bot itself in x/z, by how far the platform under it moved (and rotated around its origin)
+;; since the last frame. It stands down for half a second whenever the engine did carry the bot, so the two never add up.
+(define *blast-bot-carry-platforms* #t)
+(define *blast-bot-carry-log* #t)          ;; #t: console lines about what the carry is doing (which platform, when it carries, when the engine blocks it)
+(define *blast-bot-carry-log-next* (the-as time-frame 0))
+;; NOTE: a global (symbol) only holds 32 bits, a handle is 64 bits (process pointer + pid): stored straight in a global it loses the pid, and then
+;; handle->process never finds the process again (and = with a fresh handle never matches). So it lives in a one-element array instead.
+(deftype blast-carry-box (structure)
+  ((plat handle)
+   )
+  )
+(define *blast-bot-carry-handle-box* (new 'global 'blast-carry-box))
+;; a fresh box is all zeros, and handle->process crashes on a zero handle: start it as #f
+(set! (-> *blast-bot-carry-handle-box* plat) (the-as handle #f))
+(define *blast-bot-carry-seen* #f)
+(define *blast-bot-carry-trans* (new 'global 'vector))
+(define *blast-bot-carry-quat* (new 'global 'quaternion))
+(define *blast-bot-engine-time* (the-as time-frame -100000))   ;; last time the engine moved the bot sideways
+
 (defun blast-bot-absorb-push ((this blast-bot-player))
   ;; Platforms carry riders through the engine (detect-riders! / pull-riders! in collide-shape-rider.gc), which moves our
   ;; root behind our back with move-by-vector!. Our feet, ground height and speed estimate live in world space, so shift
@@ -3433,6 +3510,9 @@
       (if *blast-bot-debug-ride*
           (format *stdcon* "RIDE carried by engine: dx ~f dy ~f dz ~f (m)~%" (/ (-> delta x) 4096.0) (/ (-> delta y) 4096.0) (/ (-> delta z) 4096.0))
           )
+      (when (< 40.0 (sqrtf (+ (* (-> delta x) (-> delta x)) (* (-> delta z) (-> delta z)))))
+        (set! *blast-bot-engine-time* (current-time))
+        )
       (+! (-> this ground-y) (-> delta y))
       (vector+! (-> this last-trans) (-> this last-trans) delta)
       (dotimes (i 4)
@@ -3481,12 +3561,162 @@
 ;; While this is recent the bot's regrab leaves him alone (blast-bot-jak-busy?).
 (define *blast-bot-flut-pending* (the-as time-frame -100000))
 
+(defun blast-bot-carry-platform ((this blast-bot-player) (proc process))
+  (let ((pd (as-type proc process-drawable)))
+    (when (and *blast-bot-carry-platforms* pd)
+      (set! *blast-bot-carry-seen* #t)
+      (let ((h (process->handle proc))
+            (quiet (>= (- (current-time) *blast-bot-engine-time*) (seconds 0.15)))
+            )
+        (when (and *blast-bot-carry-log* (!= h (-> *blast-bot-carry-handle-box* plat)))
+          (format 0 "Blast Bot: carry: now standing on ~A~%" (-> proc type))
+          )
+        ;; same platform as last frame, and the engine is not carrying us
+        (when (and (= h (-> *blast-bot-carry-handle-box* plat)) (not quiet) *blast-bot-carry-log* (>= (current-time) *blast-bot-carry-log-next*))
+          (set! *blast-bot-carry-log-next* (+ (current-time) (seconds 1.0)))
+          (format 0 "Blast Bot: carry: the engine is carrying us on ~A, not adding to it~%" (-> proc type))
+          )
+        (when (and (= h (-> *blast-bot-carry-handle-box* plat)) quiet)
+          (let ((inv (new 'stack-no-clear 'quaternion))
+                (dq (new 'stack-no-clear 'quaternion))
+                (rel (new 'stack-no-clear 'vector))
+                (rot (new 'stack-no-clear 'vector))
+                (want (new 'stack-no-clear 'vector))
+                )
+            ;; dq = how much the platform turned since last frame; our spot relative to its old origin turns with it
+            (quaternion-inverse! inv *blast-bot-carry-quat*)
+            (quaternion*! dq (-> pd root quat) inv)
+            (vector-! rel (-> this root trans) *blast-bot-carry-trans*)
+            (vector-orient-by-quat! rot rel dq)
+            (vector+! want (-> pd root trans) rot)
+            (vector-! want want (-> this root trans))
+            (set! (-> want y) 0.0)
+            (when (and (< 0.25 (vector-length want)) (< (vector-length want) 81920.0))
+              (vector+! (-> this root trans) (-> this root trans) want)
+              (vector+! (-> this last-trans) (-> this last-trans) want)
+              (dotimes (i 4)
+                (vector+! (-> this foot-pos i) (-> this foot-pos i) want)
+                (vector+! (-> this foot-next i) (-> this foot-next i) want)
+                )
+              (when (and *blast-bot-carry-log* (>= (current-time) *blast-bot-carry-log-next*))
+                (set! *blast-bot-carry-log-next* (+ (current-time) (seconds 1.0)))
+                (format 0 "Blast Bot: carry: moved with ~A, dx ~f dz ~f (m)~%" (-> proc type) (/ (-> want x) 4096.0) (/ (-> want z) 4096.0))
+                )
+              )
+            )
+          )
+        (set! (-> *blast-bot-carry-handle-box* plat) h)
+        (vector-copy! *blast-bot-carry-trans* (-> pd root trans))
+        (quaternion-copy! *blast-bot-carry-quat* (-> pd root quat))
+        )
+      )
+    )
+  0
+  )
+
+(defun blast-bot-pound-update ((this blast-bot-player))
+  ;; Ground pound: Square in the air. Legs flip up and the body hangs, then dives; on landing: legs slam, stomp, bounce.
+  (let* ((dt (seconds-per-frame))
+         (now (current-time))
+         (air (= (-> this jump-mode) 2))
+         (elapsed (* 0.0033333334 (the float (- now *blast-bot-pound-time*))))
+         (target 0.0)
+         )
+    ;; how long has the bot been in the air
+    (if air
+        (if (zero? *blast-bot-air-start*)
+            (set! *blast-bot-air-start* now)
+            )
+        (set! *blast-bot-air-start* 0)
+        )
+    (cond
+      ((zero? *blast-bot-pound-state*)
+       (when (and *blast-bot-ground-pound*
+                  air
+                  (cpad-pressed? 0 square)
+                  (not *blast-bot-spy-active*)
+                  (not *blast-bot-turret*)
+                  (not (blast-bot-ride?))
+                  (not (-> this hover-on))
+                  ;; after a jump (the jump code stamped jump-timer when the bot left the ground) or after falling for a while
+                  (or (>= (-> this jump-timer) (- *blast-bot-air-start* (seconds 0.1)))
+                      (>= (- now *blast-bot-air-start*) (the int (* 300.0 *blast-bot-pound-air-time*)))
+                      )
+                  )
+         (set! *blast-bot-pound-state* 1)
+         (set! *blast-bot-pound-time* now)
+         )
+       )
+      ((= *blast-bot-pound-state* 1)
+       ;; legs flipped up, the body hangs in the air for a moment
+       (set! target 1.0)
+       (set! (-> this jump-vy) 0.0)
+       (set! (-> this jump-vx) 0.0)
+       (set! (-> this jump-vz) 0.0)
+       (cond
+         ((not air)
+          (set! *blast-bot-pound-state* 0)
+          )
+         ((>= elapsed *blast-bot-pound-hang-time*)
+          (set! *blast-bot-pound-state* 2)
+          (set! *blast-bot-pound-time* now)
+          (set! (-> this jump-vy) (- *blast-bot-pound-speed*))
+          )
+         )
+       )
+      ((= *blast-bot-pound-state* 2)
+       ;; the dive
+       (set! target 1.0)
+       (set! (-> this jump-vx) 0.0)
+       (set! (-> this jump-vz) 0.0)
+       (cond
+         ((not air)
+          ;; landed: legs slam down, stomp + shake ...
+          (set! *blast-bot-pound-state* 3)
+          (set! *blast-bot-pound-time* now)
+          (set! target 0.0)
+          (dotimes (i 4)
+            (set! (-> this foot-cool i) 0)
+            (blast-bot-foot-landed this i)
+            )
+          (blast-bot-foot-attack this (-> this root trans) *blast-bot-pound-radius*)
+          (if (not *blast-bot-spy-active*)
+              (activate! *camera-smush-control* 1024.0 37 90 1.0 0.99 (-> this clock))
+              )
+          ;; ... and the body bounces a little
+          (set! (-> this ground-y) (* 0.25 (+ (-> this foot-pos 0 y) (-> this foot-pos 1 y) (-> this foot-pos 2 y) (-> this foot-pos 3 y))))
+          (set! (-> this jump-vy) (sqrtf (* 2.0 163840.0 *blast-bot-pound-bounce*)))
+          (set! (-> this crouch-depth) 0.0)
+          (set! (-> this jump-mode) 2)
+          (set! (-> this jump-timer) now)
+          (set! (-> this jump-x-released) #f)
+          (set! (-> this thrusting) #f)
+          )
+         ((>= elapsed 5.0)
+          (set! *blast-bot-pound-state* 0)
+          )
+         )
+       )
+      ((= *blast-bot-pound-state* 3)
+       ;; recovering: normal legs, no new pound yet
+       (if (>= elapsed *blast-bot-pound-recover*)
+           (set! *blast-bot-pound-state* 0)
+           )
+       )
+      )
+    (seek! *blast-bot-flip-blend* target
+           (* dt (/ 1.0 (if (< 0.5 target) *blast-bot-flip-up-time* *blast-bot-flip-down-time*))))
+    )
+  (none)
+  )
+
 (defun blast-bot-ride-update ((this blast-bot-player))
   ;; Elevators / platforms learn that someone stands on them from a 'ridden event with a rider of type target
   ;; (elevator.gc), so look for a platform under the feet and send it 'ridden ourselves with Jak as the rider.
   ;; The actual carrying is done by the engine (the ride sphere + can-ride in the collision setup).
   (set! *blast-bot-ride-seen* (the-as string #f))
   (set! *blast-bot-on-elevator* #f)
+  (set! *blast-bot-carry-seen* #f)
   (when (and *target* (!= (-> this jump-mode) 2))
     (let ((q (new 'stack-no-clear 'collide-query)))
       (vector+*! (-> q start-pos) (-> this root trans) *y-vector* 8192.0)
@@ -3514,6 +3744,7 @@
                       )
                   (set! *blast-bot-ground-handle* (process->handle proc))
                   (set! *blast-bot-ground-time* (current-time))
+                  (blast-bot-carry-platform this proc)
                   ;; a bouncer (bouncer.gc) launches Jak through his 'bonk / 'jump events; the bot has its own jump, so it launches itself
                   (when (and *blast-bot-bounce*
                              (type? proc bouncer)
@@ -3559,6 +3790,10 @@
               (-> this jump-mode)
               )
       )
+  ;; not standing on a platform any more: forget the one we were on
+  (when (not *blast-bot-carry-seen*)
+    (set! (-> *blast-bot-carry-handle-box* plat) (the-as handle #f))
+    )
   ;; end of our own movement for this update
   (vector-copy! (-> this ext-pos) (-> this root trans))
   (none)
@@ -3678,15 +3913,22 @@
   (none)
   )
 
-(defun blast-bot-jak-busy? ((st object))
-  ;; states we must NOT fight: cutscene grabs, death/respawn, and the bot's own ride state
+(defun blast-bot-jak-busy-no-mech? ((st object))
+  ;; blast-bot-jak-busy? without the mech clause: the auto-spawn uses this one, so the bot can spawn while Jak is in the mech
   (or (!= *blast-bot-merge-stage* 0) (= st 'target-grab-ride) (= st 'target-grab) (= st 'target-clone-anim)
       (blast-bot-pilot-state? st)   ;; Jak is in a vehicle (mission / race / scripted ride): never fight for him, blast-bot-merge-update turns it into a ride
-      (and *target* (focus-test? *target* mech))
       (< (current-time) (+ *blast-bot-flut-pending* (seconds 2.5)))   ;; Jak was just let go to mount the wild flut (flut-wild.gc)
       (blast-bot-turret-state? st)   ;; Jak is in a gun turret: do not touch him
       (blast-bot-flut-state? st)   ;; Jak is a flut: blast-bot-flut-update (blastbot-vehicle.gc) holds him in the bot, leave him alone
       (= st 'target-hit) (= st 'target-death) (= st 'target-continue))
+  )
+
+(defun blast-bot-jak-busy? ((st object))
+  ;; states we must NOT fight: cutscene grabs, death/respawn, and the bot's own ride state.
+  ;; The mech stays in here for the regrab: the mech ignores 'change-mode 'grab-ride, so the regrab would just teleport him to the bot every 0.25 s.
+  (or (blast-bot-jak-busy-no-mech? st)
+      (and *target* (focus-test? *target* mech))
+      )
   )
 
 ;; Elevators / doors that change level (the wasteland city -> the palace elevator) teleport Jak while he is parked in the bot.
@@ -4361,7 +4603,8 @@
                            (static-attack-info :mask (penetrate-using)
                                                ((id (-> self leg-id))
                                                 (damage 2.0)
-                                                (mode 'explode)
+                                                ;; the precursor bomb only gets punched away by 'mech-punch / 'crush, any other mode makes it explode
+                                                (mode (if (= (-> proc type symbol) 'precur-bomb) 'mech-punch 'explode))
                                                 (penetrate-using (penetrate generic-attack punch spin flop mech-punch explode))
                                                 )) proc))
              )
@@ -4608,6 +4851,7 @@
             )
           )
         )
+      (blast-bot-pound-update self)
       ;; D-pad: morphgun type
       (blast-bot-gun-select)
       (when *blast-bot-use-morphgun*

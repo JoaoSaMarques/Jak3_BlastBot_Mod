@@ -145,7 +145,7 @@
               ((or (focus-test? *target* dead)
                    (not st)                      ;; Jak has no state yet (still being set up)
                    (= st 'target-title)          ;; title screen / menu: it has its own Jak, never spawn there
-                   (blast-bot-jak-busy? st)
+                   (blast-bot-jak-busy-no-mech? st)   ;; the mech does not hold the spawn back
                    (-> *art-control* active-stream)
                    ;; the fixed 16k pool slot is busy (loading / menu): spawning now would put the bot in the default pool,
                    ;; which compacts during loads and moves the bot in memory (that crashed the game)
@@ -204,27 +204,60 @@
       0
       )
 
-    (defun blast-bot-mech-watch ()
-      (when (and *target* (focus-test? *target* mech))
-        (set! *blast-bot-spawn-pending* #f)
-        (when (and (zero? *blast-bot-despawn-step*) (blast-bot-find))
-          (set! *blast-bot-mech-resume* #t)
-          (when (!= (blast-bot-jak-state) 'target-grab-ride)
-            (despawn-my-bombbot)
+    ;; ---- The bot takes over from the mech ------------------------------------------------------------------------------------------
+    ;; The bot only carries Jak (and shows its huds) while Jak is in target-grab-ride, and the mech ignores that. So while the bot exists
+    ;; and Jak is in the mech, Jak gets out the way the mech's own get-off does (event 'end-mode 'mech), and the mech that is left
+    ;; behind is removed; the regrab then puts him into the bot as soon as he is on his feet.
+    (define *blast-bot-mech-eject* #t)                      ;; #f = the mech stays and the bot just stands next to it
+    (define *blast-bot-mech-eject-next* (the-as time-frame 0))
+    (define *blast-bot-mech-remove-until* (the-as time-frame 0))
+    (define-extern blast-bot-mech-remove (function process-tree int))
+
+    (defun blast-bot-mech-remove ((tree process-tree))
+      ;; removes every mech process under the tree, returns how many
+      (let ((count 0)
+            (p (-> tree child))
+            )
+        (while p
+          (let ((next (-> p 0 brother))
+                (proc (the-as process (-> p 0)))
+                )
+            (cond
+              ((and (type? proc process) (= (-> proc type symbol) 'mech))
+               (+! count 1)
+               (deactivate proc)
+               )
+              (else
+                (set! count (+ count (blast-bot-mech-remove (-> p 0))))
+                )
+              )
+            (set! p next)
             )
           )
+        count
         )
-      (when (and *target*
-                 (not (focus-test? *target* mech))
-                 *blast-bot-mech-resume*
-                 (zero? *blast-bot-despawn-step*)
-                 )
-        (if (blast-bot-find)
-            (set! *blast-bot-mech-resume* #f)
-            (when (not *blast-bot-spawn-pending*)
-              (blast-bot-spawn-pending!)
-              )
-            )
+      )
+
+    (defun blast-bot-mech-eject-update ()
+      (when (and *blast-bot-mech-eject* *target* (blast-bot-find) (not *blast-bot-dismissed*))
+        (cond
+          ((focus-test? *target* mech)
+           (when (>= (current-time) *blast-bot-mech-eject-next*)
+             (set! *blast-bot-mech-eject-next* (+ (current-time) (seconds 1.0)))
+             (format 0 "Blast Bot: Jak is in the mech, getting him out~%")
+             (send-event *target* 'end-mode 'mech)
+             )
+           ;; keep removing mechs for a few seconds after he is out (the get-off spawns a new one next to him)
+           (set! *blast-bot-mech-remove-until* (+ (current-time) (seconds 6.0)))
+           )
+          ((< (current-time) *blast-bot-mech-remove-until*)
+           (let ((n (blast-bot-mech-remove *active-pool*)))
+             (when (> n 0)
+               (format 0 "Blast Bot: removed ~D mech~%" n)
+               )
+             )
+           )
+          )
         )
       0
       )
@@ -379,7 +412,7 @@
       (blast-bot-despawn-update)
       (blast-bot-fail-watch)
 
-      (blast-bot-mech-watch)
+      (blast-bot-mech-eject-update)
       (blast-bot-spawn-watch)
 
       (when *debug-segment*

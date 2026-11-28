@@ -1956,6 +1956,13 @@
   :event (behavior ((proc process) (argc int) (message symbol) (block event-message-block))
     (case message
       (('attack)
+       ;; the blast bot's dash (Square) breaks the door: it sends mode 'blast-dash (blast-bot-dash-attack). The legs' touch attack is
+       ;; 'explode, which the mech-punch / crush check below ignores, so touching the door does nothing.
+       (if (and (= (-> proc type symbol) 'blast-bot-player)
+                (= (-> (the-as attack-info (-> block param 1)) mode) 'blast-dash)
+                )
+           (go-virtual die)
+           )
        (let ((s4-0 (the-as attack-info (-> block param 1))))
          (case (-> s4-0 mode)
            (('mech-punch 'crush)

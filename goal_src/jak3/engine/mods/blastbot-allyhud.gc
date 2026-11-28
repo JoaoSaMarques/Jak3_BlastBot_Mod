@@ -58,7 +58,15 @@
 (deftype blast-ally-hud (hud)
   ()
   )
-(define *ahud-hud-handle* (the-as handle #f))
+;; NOTE: a global (symbol) only holds 32 bits, a handle is 64 bits (process pointer + pid): stored straight in a global it loses the pid, and then
+;; handle->process never finds the process again (and = with a fresh handle never matches). So it lives in a one-element array instead.
+(deftype ahud-handle-box (structure)
+  ((hud handle)
+   )
+  )
+(define *ahud-hud-handle-box* (new 'global 'ahud-handle-box))
+;; a fresh box is all zeros, and handle->process crashes on a zero handle (its process field is 0, not #f, so it dereferences address 0): start it as #f
+(set! (-> *ahud-hud-handle-box* hud) (the-as handle #f))
 (define *ahud-hud-retry* (the-as time-frame 0))
 (define *ahud-hud-born* (the-as time-frame 0))
 ;; #t = say why there is no box hud, at most every 5 s, while it is missing (turn off once the scene bug is found)
@@ -303,13 +311,18 @@
   (none)
   )
 
+;; gui priority of the ally hud on its channel (hud-lower-left-1, shared with the stock health hud). Two huds with the same priority on one channel
+;; can not both show: the second one stays hidden. In the Precursor tour the stock hud is up, the ally hud stayed hidden, was removed as "stuck" and
+;; respawned every 3 s. A higher value is tried here so ours wins; set it back to 81920.0 for the old behaviour.
+(define *ahud-gui-priority* 163840.0)
+
 (defmethod init-callback ((this blast-ally-hud))
   ;; same setup as blast-bot-hud, but on the stock health hud's gui channel (hud-lower-left-1): that hud is hidden while you sit in the bot,
   ;; and two huds on one channel can't both show (the second one stays 'pending'), so it must not share the bot hud's channel.
   ;; white sprites hidden (scale 0), strings 0-3 = the counts (pos x 0 = hidden)
   (set! (-> this level) (level-get-target-inside *level*))
   (set! (-> this gui-id)
-        (add-process *gui-control* this (gui-channel hud-lower-left-1) (gui-action hidden) (-> this name) 81920.0 0)
+        (add-process *gui-control* this (gui-channel hud-lower-left-1) (gui-action hidden) (-> this name) *ahud-gui-priority* 0)
         )
   (logior! (-> this flags) (hud-flags show))
   (dotimes (i 30)
@@ -333,6 +346,73 @@
 ;; Called every frame by blast-bot-update-hud (blastbot-main-mod.gc)
 ;;;;;;;;;;;;;;;;;;;;;;;;;;
 
+;; Every hud holds one gui-engine connection; when the engine is full the scene-player can not connect and a mission ends on a black screen
+;; (log: "could not connection #<scene-player ...> to gui engine"). The tracked handle only knows ONE ally hud, so if more than one is
+;; alive the extra ones (a spawn whose handle got lost) hold their connection for ever. This only ever acts when MORE THAN ONE exists,
+;; and always keeps one: the tracked hud, or if that handle is not alive the first one it finds.
+(define *ahud-sweep-next* (the-as time-frame 0))
+;; how many times in a row the box hud was removed as stuck: every one makes the next spawn 3 s later (3, 6, 9 ... max 30 s), so a hud that
+;; can not show does not churn processes and gui connections. Back to 0 as soon as one shows.
+(define *ahud-fail-count* 0)
+(define *ahud-sweep-first* (the-as process #f))
+(define-extern ahud-count (function process-tree int))
+(define-extern ahud-sweep (function process-tree process int))
+
+(defun ahud-count ((tree process-tree))
+  (let ((count 0)
+        (p (-> tree child))
+        )
+    (while p
+      (let ((next (-> p 0 brother))
+            (proc (the-as process (-> p 0)))
+            )
+        (if (and (type? proc process) (type? proc blast-ally-hud))
+            (+! count 1)
+            (set! count (+ count (ahud-count (-> p 0))))
+            )
+        (set! p next)
+        )
+      )
+    count
+    )
+  )
+
+(defun ahud-sweep ((tree process-tree) (keep process))
+  "deactivates every blast-ally-hud under the tree except keep (or the first one found when keep is #f), returns how many"
+  (let ((count 0)
+        (p (-> tree child))
+        )
+    (while p
+      (let ((next (-> p 0 brother))
+            (proc (the-as process (-> p 0)))
+            )
+        (cond
+          ((and (type? proc process) (type? proc blast-ally-hud))
+           (cond
+             ((and keep (= proc keep))
+              )
+             ((and (not keep) (not *ahud-sweep-first*))
+              (set! *ahud-sweep-first* proc)
+              )
+             ((and (not keep) (= proc *ahud-sweep-first*))
+              )
+             (else
+               (+! count 1)
+               (deactivate proc)
+               )
+             )
+           )
+          (else
+            (set! count (+ count (ahud-sweep (-> p 0) keep)))
+            )
+          )
+        (set! p next)
+        )
+      )
+    count
+    )
+  )
+
 (defun blast-ally-hud-update ((owner process))
   (when *ahud-enabled*
     (ahud-count-allies owner)
@@ -344,6 +424,18 @@
     (when (> *ahud-hud-born* (current-time))
       (set! *ahud-hud-born* (current-time))
       )
+    ;; once a second: remove ally huds the handle does not know about
+    (when (>= (current-time) *ahud-sweep-next*)
+      (set! *ahud-sweep-next* (+ (current-time) (seconds 1.0)))
+      (let ((total (ahud-count *active-pool*)))
+        (when (> total 1)
+          (set! *ahud-sweep-first* (the-as process #f))
+          (let ((n (ahud-sweep *active-pool* (handle->process (-> *ahud-hud-handle-box* hud)))))
+            (format 0 "Ally HUD: ~D ally huds alive, removed ~D~%" total n)
+            )
+          )
+        )
+      )
     ;; The box hud is only wanted while Jak sits in the bot (target-grab-ride) and no cutscene stream is loading / playing.
     ;; In the flut / pilot states and during scenes (Flut Flut lizard pen) the gui engine is needed by the scene-player and
     ;; the talker; a hud spawned then can not connect ("could not connection blast-ally-hud to gui engine"), dies, is respawned
@@ -354,20 +446,20 @@
       ;; deactivate instead of sending 'hide-and-die: a hud that is hidden or never got its gui connection ignores the event and stays alive,
       ;; and the handle was cleared anyway, so a new one was spawned next to it. They piled up, each holding a gui engine connection, until the
       ;; engine was full and the scene-player could not connect either (black cutscene).
-      (when (and (not ok) (handle->process *ahud-hud-handle*))
-        (deactivate (handle->process *ahud-hud-handle*))
-        (set! *ahud-hud-handle* (the-as handle #f))
+      (when (and (not ok) (handle->process (-> *ahud-hud-handle-box* hud)))
+        (deactivate (handle->process (-> *ahud-hud-handle-box* hud)))
+        (set! (-> *ahud-hud-handle-box* hud) (the-as handle #f))
         )
       (when (not ok)
         (set! *ahud-hud-retry* (+ (current-time) (seconds 2)))
         )
-      (when (and *ahud-why* (not (handle->process *ahud-hud-handle*)) (>= (current-time) *ahud-why-time*))
+      (when (and *ahud-why* (not (handle->process (-> *ahud-hud-handle-box* hud))) (>= (current-time) *ahud-why-time*))
         (set! *ahud-why-time* (+ (current-time) (seconds 5)))
         (format 0 "Ally HUD: no box hud (ok ~A, jak state ~A, stream ~A, retry ~D, now ~D)~%"
                 ok jst (-> *art-control* active-stream) *ahud-hud-retry* (current-time))
         )
       ;; a hud that is still hidden 2 seconds after it was spawned, while it should be showing, is stuck: remove it (a new one is spawned later)
-      (let ((stuck (handle->process *ahud-hud-handle*)))
+      (let ((stuck (handle->process (-> *ahud-hud-handle-box* hud))))
         (when (and stuck
                    ok
                    (>= (- (current-time) *ahud-hud-born*) (seconds 2))
@@ -375,17 +467,26 @@
                    (= (-> stuck next-state name) 'hud-hidden)
                    )
           (deactivate stuck)
-          (set! *ahud-hud-handle* (the-as handle #f))
+          (set! (-> *ahud-hud-handle-box* hud) (the-as handle #f))
+          (+! *ahud-fail-count* 1)
+          )
+        (when (and stuck
+                   ok
+                   (>= (- (current-time) *ahud-hud-born*) (seconds 2))
+                   (-> stuck next-state)
+                   (!= (-> stuck next-state name) 'hud-hidden)
+                   )
+          (set! *ahud-fail-count* 0)
           )
         )
       )
     ;; spawn the box hud as a child of the bot (it goes away with the bot)
-    (when (and (not (handle->process *ahud-hud-handle*))
+    (when (and (not (handle->process (-> *ahud-hud-handle-box* hud)))
                (>= (current-time) *ahud-hud-retry*)
                )
-      (set! *ahud-hud-retry* (+ (current-time) (seconds 3)))
+      (set! *ahud-hud-retry* (+ (current-time) (the-as time-frame (* 300 (min 30 (* 3 (+ 1 *ahud-fail-count*)))))))
       (set! *ahud-hud-born* (current-time))
-      (set! *ahud-hud-handle*
+      (set! (-> *ahud-hud-handle-box* hud)
             (ppointer->handle (process-spawn blast-ally-hud :init hud-init-by-other :name "blast-ally-hud" :to owner))
             )
       )
