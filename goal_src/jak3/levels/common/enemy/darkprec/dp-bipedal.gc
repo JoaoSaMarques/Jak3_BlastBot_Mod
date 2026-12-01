@@ -6,6 +6,11 @@
 ;; dgos: TEMA, LFORM, FACD, LBIPED, LPATK, TOWERA, PRECA
 
 ;; DECOMP BEGINS
+;; This object now lives in GAME.CGO, which is built before the vehicle and guard code (level-only code): only declare the types it tests against.
+;; If one of them is not loaded when the test runs, (type? obj <type>) just answers #f.
+(define-extern vehicle type)
+(define-extern guard-shot type)
+
 
 (deftype dp-bipedal-shield (shield-sphere)
   ()

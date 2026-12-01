@@ -51,6 +51,16 @@
 ;; OUTSIDE *enemy-priority-range* (inside it, *enemy-priority-bonus* is added to the score instead)
 (define *enemy-priority-far-scale* 0.5)
 
+;; ---- clones of dormant enemies (test) ----
+;; #f = stock mod behaviour: an enemy that is dormant / dormant-aware / spawner / ambush gets no clones. #t = it gets them too.
+(define *enemy-clone-dormant* #f)
+;; only with *enemy-clone-dormant* on: #t = those clones start AWAKE (the dormant / dormant-aware / ambush options are cleared on the clone), so they
+;; are out and active next to the burrowed original. #f = they start dormant like the original; nothing sends them a wake-up event (the
+;; entity's events go to the original), so they would stay hidden.
+(define *enemy-clone-wake* #t)
+;; #t only while enemy-spawn-clones runs the init of one clone, so the stock spawners that also use enemy-init-by-other are never touched
+(define *enemy-clone-spawning* #f)
+
 (define-extern enemy-clone-faction (function type int))
 
 (defun enemy-faction-hostile? ((arg0 enemy) (arg1 process))
@@ -1315,6 +1325,10 @@
   (init-enemy! self)
   (enemy-setup-gem)
   (process-entity-status! self (entity-perm-status subtask-complete) #f)
+  ;; clone of a dormant enemy (test knob): start awake instead of waiting for a wake-up that never comes
+  (when (and *enemy-clone-spawning* *enemy-clone-dormant* *enemy-clone-wake*)
+    (logclear! (-> self fact enemy-options) (enemy-option dormant dormant-aware ambush))
+    )
   (let ((v1-24 (-> self fact enemy-options)))
     (cond
       (*debug-view-anims*
@@ -1357,12 +1371,14 @@
 ;; seconds a hovering clone (hover-enemy.gc) keeps trying to reach its landing spot before it gives up (0 = off, stock behaviour)
 (define *enemy-clone-land-timeout* 0.0)
 
-;; 0 = not part of a clone faction, 1 = metalheads (grunt, predator and flitter - flitters fly but they walk on the ground), 2 = KG robots
+;; 0 = not part of a clone faction, 1 = metalheads (grunt, predator and flitter - flitters fly but they walk on the ground), 2 = KG robots,
+;; 3 = the neo-wasp / dp-bipedal faction (its own side: hostile to both of the others)
 (defun enemy-clone-faction ((arg0 type))
   (let ((sym (-> arg0 symbol)))
     (the-as int (cond
                   ((or (= sym 'metalhead-grunt) (= sym 'metalhead-predator) (= sym 'metalhead-flitter) (= sym 'mh-wasp) (= sym 'neo-grenadier) (= sym 'neo-juicer) (= sym 'mantis) (= sym 'spyder) (= sym 'flamer-lava)) 1)
                   ((or (= sym 'roboguard) (= sym 'roboguard-city) (= sym 'spydroid-orig) (= sym 'spydroid) (= sym 'kg-grunt) (= sym 'flying-turret) (= sym 'robo-hover)) 2)
+                  ((or (= sym 'neo-wasp) (= sym 'dp-bipedal)) 3)
                   (else 0)
                   )
                 )
@@ -1371,7 +1387,7 @@
 
 (defun enemy-clone-hover? ((arg0 type))
   ;; hover types are not dropped to the ground when they start, so a clone that lands over a pit does not end up on the pit floor
-  (or (= (-> arg0 symbol) 'flying-turret) (= (-> arg0 symbol) 'robo-hover) (= (-> arg0 symbol) 'mh-wasp) (= (-> arg0 symbol) 'flamer-lava))
+  (or (= (-> arg0 symbol) 'flying-turret) (= (-> arg0 symbol) 'robo-hover) (= (-> arg0 symbol) 'mh-wasp) (= (-> arg0 symbol) 'flamer-lava) (= (-> arg0 symbol) 'neo-wasp))
   )
 
 ;; the runtime type objects of the variants (their deftypes live in level DGOs that load later)
@@ -1390,6 +1406,10 @@
 (define-extern spyder type)
 (define-extern flamer-lava type)
 (define-extern flying-turret type)
+(define-extern neo-wasp type)
+(define-extern dp-bipedal type)
+;; #t = clones of a neo-wasp / dp-bipedal become a random type of that faction whose code is loaded, #f = same type as the original
+(define *enemy-clone-variants-dark* #t)
 
 (defun enemy-clone-level-loaded? ((arg0 symbol))
   (let ((lvl (level-get *level* arg0)))
@@ -1397,9 +1417,14 @@
     )
   )
 
-;; candidate index: 0 metalhead-grunt, 1 metalhead-predator, 2 roboguard, 3 spydroid-orig, 4 kg-grunt, 5 spydroid, 6 flying-turret, 7 robo-hover, 8 metalhead-flitter, 9 mh-wasp, 10 neo-grenadier, 11 neo-juicer, 12 mantis, 13 spyder, 14 flamer-lava
+;; candidate index: 0 metalhead-grunt, 1 metalhead-predator, 2 roboguard, 3 spydroid-orig, 4 kg-grunt, 5 spydroid, 6 flying-turret, 7 robo-hover, 8 metalhead-flitter, 9 mh-wasp, 10 neo-grenadier, 11 neo-juicer, 12 mantis, 13 spyder, 14 flamer-lava, 15 neo-wasp, 16 dp-bipedal
 (defun enemy-clone-index-faction ((arg0 int))
-  (the-as int (if (or (< arg0 2) (= arg0 8) (= arg0 9) (= arg0 10) (= arg0 11) (= arg0 12) (= arg0 13) (= arg0 14)) 1 2))
+  (the-as int (cond
+                ((or (= arg0 15) (= arg0 16)) 3)
+                ((or (< arg0 2) (= arg0 8) (= arg0 9) (= arg0 10) (= arg0 11) (= arg0 12) (= arg0 13) (= arg0 14)) 1)
+                (else 2)
+                )
+              )
   )
 
 ;; a type's code is only there while a DGO containing it is loaded (see the dgos: line at the top of its .gc file).
@@ -1421,6 +1446,10 @@
     ((or (= arg0 12) (= arg0 13) (= arg0 14)) #t)
     ;; metalhead-flitter.o is in CWI.DGO, the city-wide level
     ((= arg0 8) (enemy-clone-level-loaded? 'ctywide))
+    ;; neo-wasp.o is in LFORM / FACD / LPATK / TOWERA / PRECA (its art, neo-wasp-ag, is always loaded); dp-bipedal.o is in those and TEMA / LBIPED.
+    ;; Both are level-only code (not in game.gd), so they only exist as clone types while one of those levels is loaded.
+    ((= arg0 15) (or (enemy-clone-level-loaded? 'precura) (enemy-clone-level-loaded? 'towera) (enemy-clone-level-loaded? 'lpatk) (enemy-clone-level-loaded? 'lform) (enemy-clone-level-loaded? 'facd)))
+    ((= arg0 16) (or (enemy-clone-level-loaded? 'precura) (enemy-clone-level-loaded? 'towera) (enemy-clone-level-loaded? 'lpatk) (enemy-clone-level-loaded? 'lform) (enemy-clone-level-loaded? 'facd) (enemy-clone-level-loaded? 'tema) (enemy-clone-level-loaded? 'lbiped)))
     (else (enemy-clone-level-loaded? 'ctypesc))
     )
   )
@@ -1441,6 +1470,8 @@
                  ((= arg0 12) mantis)
                  ((= arg0 13) spyder)
                  ((= arg0 14) flamer-lava)
+                 ((= arg0 15) neo-wasp)
+                 ((= arg0 16) dp-bipedal)
                  (else flying-turret)
                  )
               )
@@ -1452,8 +1483,8 @@
         (found 1)
         (faction (the-as int (enemy-clone-faction (-> arg0 type))))
         )
-    (when (or (and (= faction 1) *enemy-clone-variants*) (and (= faction 2) *enemy-clone-variants-kg*))
-      (dotimes (i 15)
+    (when (or (and (= faction 1) *enemy-clone-variants*) (and (= faction 2) *enemy-clone-variants-kg*) (and (= faction 3) *enemy-clone-variants-dark*))
+      (dotimes (i 17)
         (when (and (= (the-as int (enemy-clone-index-faction i)) faction)
                    (enemy-clone-index-loaded? i)
                    )
@@ -1489,7 +1520,9 @@
 (defun enemy-spawn-clones ((arg0 enemy))
   (when (and (> *enemy-clone-count* 0)
              (-> arg0 entity)
-             (not (logtest? (-> arg0 fact enemy-options) (enemy-option dormant dormant-aware spawner ambush)))
+             (or *enemy-clone-dormant*
+                 (not (logtest? (-> arg0 fact enemy-options) (enemy-option dormant dormant-aware spawner ambush)))
+                 )
              )
     (let ((params (new 'stack-no-clear 'enemy-init-by-other-params))
           (base-angle (* 65536.0 (rand-vu)))
@@ -1537,7 +1570,9 @@
                       ((method-of-object clone activate) clone *entity-pool* "enemy-clone" *scratch-memory-top*)
                       ;; the handle has to be made after activate: a process only gets its pid there, a handle made before it never matches the process
                       (set! (-> *enemy-clone-list* handles slot) (process->handle clone))
+                      (set! *enemy-clone-spawning* #t)
                       (run-now-in-process clone enemy-init-by-other arg0 params)
+                      (set! *enemy-clone-spawning* #f)
                       )
                     )
                   )

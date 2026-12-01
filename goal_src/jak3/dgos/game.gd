@@ -514,6 +514,11 @@
   "mantis.o" ;; added - mantis (normally only in STAA / VOCA)
   "spyder.o" ;; added - spyder (normally only in STAA)
   "flamer-lava.o" ;; added - flamer (normally only in VOCA); needs the hover code above
+  "dp-bipedal-part.o" ;; added - the neo-wasp / dp-bipedal faction, moved here from the level DGOs
+  "dp-bipedal-shot.o" ;; added - the neo-wasp / dp-bipedal faction, moved here from the level DGOs
+  "dp-bipedal.o" ;; added - the neo-wasp / dp-bipedal faction, moved here from the level DGOs
+  "neo-wasp-part.o" ;; added - the neo-wasp / dp-bipedal faction, moved here from the level DGOs
+  "neo-wasp.o" ;; added - the neo-wasp / dp-bipedal faction, moved here from the level DGOs
   "sentinel-ally.o" ;; added - sentinel turrets for the Gyro Burster (must be after spydroid-ally.o, before mod-common-functions.o)
   "roboguard-ally.o" ;; added - allied roboguard for the Needle Lazer (must be after roboguard.o, before blastbot-ordnance.o)
   "bombbot-ally.o" ;; added - allied bombbot for the Mass Inverter (must be after roboguard-ally.o and bombbot.o, before blastbot-ordnance.o)
@@ -540,6 +545,7 @@
     "roboguard-ag.go"
     "robo-hover-ag.go" ;; added - hover guard art
     "neo-wasp-ag.go" ;; added - the art group the metalhead wasp (mh-wasp) uses
+    "dp-bipedal-ag.go" ;; added - the dp-bipedal art
     "kg-debris-ag.go" ;; added - the hover guard explosion debris
     "neo-grenadier-ag.go" ;; added - the neo grenadier art (normally only in SEN)
     "neo-juicer-ag.go" ;; added - the neo juicer art (normally only in SEN)
