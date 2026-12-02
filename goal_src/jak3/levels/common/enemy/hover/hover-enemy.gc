@@ -242,7 +242,9 @@
   (cond
     ;; mod: the stock test is the distance to the nearest hover nav edge, which is a huge number for a target that is off the graph, so
     ;; hovers stayed in 'stare' forever. For the blast bot use the plain distance.
-    ((and arg0 (= (-> arg0 type symbol) 'blast-bot-player))
+    ;; also for an enemy of the other faction (the metalhead / KG / dark fights): the nav-edge distance is huge for a target that is
+    ;; off the hover graph, which left hovers staring at the enemies they were supposed to fight
+    ((and arg0 (or (= (-> arg0 type symbol) 'blast-bot-player) (enemy-faction-hostile? this arg0)))
      (>= (-> this enemy-info notice-distance) (vector-vector-distance arg1 (-> this root trans)))
      )
     (else

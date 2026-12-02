@@ -545,6 +545,8 @@
     "roboguard-ag.go"
     "robo-hover-ag.go" ;; added - hover guard art
     "neo-wasp-ag.go" ;; added - the art group the metalhead wasp (mh-wasp) uses
+    "neo-wasp-b-ag.go" ;; added - the dark precursor wasp art
+    "neo-debris-ag.go" ;; added - neo debris: the wasp death pieces
     "dp-bipedal-ag.go" ;; added - the dp-bipedal art
     "kg-debris-ag.go" ;; added - the hover guard explosion debris
     "neo-grenadier-ag.go" ;; added - the neo grenadier art (normally only in SEN)

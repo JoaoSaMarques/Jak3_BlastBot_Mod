@@ -53,13 +53,15 @@
 
 ;; ---- clones of dormant enemies (test) ----
 ;; #f = stock mod behaviour: an enemy that is dormant / dormant-aware / spawner / ambush gets no clones. #t = it gets them too.
-(define *enemy-clone-dormant* #f)
+(define *enemy-clone-dormant* #t)
 ;; only with *enemy-clone-dormant* on: #t = those clones start AWAKE (the dormant / dormant-aware / ambush options are cleared on the clone), so they
 ;; are out and active next to the burrowed original. #f = they start dormant like the original; nothing sends them a wake-up event (the
 ;; entity's events go to the original), so they would stay hidden.
 (define *enemy-clone-wake* #t)
 ;; #t only while enemy-spawn-clones runs the init of one clone, so the stock spawners that also use enemy-init-by-other are never touched
 (define *enemy-clone-spawning* #f)
+;; #t: one console line per enemy that is asked for clones, with what it got (type, entity, options, live clones / max)
+(define *enemy-clone-log* #t)
 
 (define-extern enemy-clone-faction (function type int))
 
@@ -1326,6 +1328,11 @@
   (enemy-setup-gem)
   (process-entity-status! self (entity-perm-status subtask-complete) #f)
   ;; clone of a dormant enemy (test knob): start awake instead of waiting for a wake-up that never comes
+  (when (and *enemy-clone-spawning* *enemy-clone-wake*)
+    ;; the awareness trigger of the entity (use-trigger) keeps an enemy at aware1 = 'active', not attacking, until its trigger fires:
+    ;; a clone has no trigger to wait for
+    (logclear! (-> self enemy-flags) (enemy-flag use-trigger))
+    )
   (when (and *enemy-clone-spawning* *enemy-clone-dormant* *enemy-clone-wake*)
     (logclear! (-> self fact enemy-options) (enemy-option dormant dormant-aware ambush))
     )
@@ -1518,6 +1525,11 @@
   )
 
 (defun enemy-spawn-clones ((arg0 enemy))
+  (if *enemy-clone-log*
+      (format 0 "Clones: ~A entity ~A options ~D live ~D/~D~%"
+              (-> arg0 type) (if (-> arg0 entity) #t #f) (the-as int (-> arg0 fact enemy-options))
+              (the-as int (enemy-clone-live-count)) *enemy-clone-max*)
+      )
   (when (and (> *enemy-clone-count* 0)
              (-> arg0 entity)
              (or *enemy-clone-dormant*
