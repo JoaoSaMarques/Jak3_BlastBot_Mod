@@ -3012,6 +3012,21 @@
     )
   )
 
+(defun blast-bot-mhcity-dark-door? ((p process))
+  ;; the breakable wall right after the Dark Strike cutscene (debug label: mhcity-dark-eco-door-1), matched by type name
+  (let ((found #f)
+        (ty (-> p type))
+        )
+    (while (and (not found) ty)
+      (if (= (-> ty symbol) 'mhcity-dark-eco-door)
+          (set! found #t)
+          )
+      (set! ty (if (= ty (-> ty parent)) (the-as type #f) (-> ty parent)))
+      )
+    found
+    )
+  )
+
 ;; The volcano stone lid (vol-stone-lid, volcano-obs2.gc). Only the charge pushes it: the legs' touch never does (that crashed the game,
 ;; see blast-bot-spared?). The lid answers 'attack by shoving itself toward its hole when the attacker is on the far side of it, the
 ;; same event Jak's punch sends, so the charge sends exactly that and nothing else. Matched by type name (volcano types are not
@@ -3078,6 +3093,14 @@
                                                  (damage 6.0)
                                                  (mode 'dark-smack)
                                                  (penetrate-using (penetrate dark-smack))))))
+              )
+            (when (and d *blast-bot-dash-break-doors* (blast-bot-mhcity-dark-door? d))
+              (send-event d 'attack #f
+                          (blast-bot-credit-jak!
+                            (static-attack-info ((id (-> this dash-id))
+                                                 (damage 6.0)
+                                                 (mode 'dark-smack)
+                                                 (penetrate-using (penetrate dark-smack dark-punch))))))
               )
             )
           )
@@ -3542,7 +3565,9 @@
 
 ;; What the bot stands on (set every frame by blast-bot-ride-update). Props that break / fall when somebody stands on them
 ;; (vol-break-ground, volcano-obs2.gc) ask blast-bot-standing-on?: the engine only reports Jak as a rider, and the bot is not Jak.
-(define *blast-bot-ground-handle* (the-as handle #f))
+;; held in a box, not in the global itself: a global only keeps 32 bits of a 64-bit handle (the pid is lost, handle->process then never finds the process)
+(define *blast-bot-ground-box* (new 'global 'blast-carry-box))
+(set! (-> *blast-bot-ground-box* plat) (the-as handle #f))
 (define *blast-bot-ground-time* (the-as time-frame -100000))
 (define *blast-bot-bounce* #t)   ;; #f: bouncers are only stood on, they do not launch the bot
 (define *blast-bot-ground-log* #f)   ;; #t: print "now standing on <type>" when the bot steps onto a different prop
@@ -3550,7 +3575,7 @@
 (defun blast-bot-standing-on? ((p process))
   (if (and p
            (< (- (current-time) *blast-bot-ground-time*) (seconds 0.25))
-           (= (handle->process *blast-bot-ground-handle*) p)
+           (= (handle->process (-> *blast-bot-ground-box* plat)) p)
            )
       #t
       #f
@@ -3739,10 +3764,10 @@
                     (f (new 'stack-no-clear 'focus))
                     )
                 (when proc
-                  (if (and *blast-bot-ground-log* (!= (process->handle proc) *blast-bot-ground-handle*))
+                  (if (and *blast-bot-ground-log* (!= (process->handle proc) (-> *blast-bot-ground-box* plat)))
                       (format 0 "Blast Bot: now standing on ~A~%" (-> proc type))
                       )
-                  (set! *blast-bot-ground-handle* (process->handle proc))
+                  (set! (-> *blast-bot-ground-box* plat) (process->handle proc))
                   (set! *blast-bot-ground-time* (current-time))
                   (blast-bot-carry-platform this proc)
                   ;; a bouncer (bouncer.gc) launches Jak through his 'bonk / 'jump events; the bot has its own jump, so it launches itself
