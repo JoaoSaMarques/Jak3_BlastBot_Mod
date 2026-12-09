@@ -875,3 +875,335 @@
     )
   (none)
   )
+
+;;;;;;;;;;;;;;;;;;;;;;;;;;
+;; Daxter segment (volcano nets): the spydroid is Daxter's skin
+;;;;;;;;;;;;;;;;;;;;;;;;;;
+;; While Jak is Daxter (target-indax-* states) the blast bot is parked crouched next to him (blast-bot-regrab leaves Jak alone,
+;; *blast-bot-spy-active* keeps the bot idle, the bot's own huds give way to one Daxter health bar) and a spydroid is drawn on
+;; Daxter instead. Daxter keeps all his own moves: the droid only copies his position and facing and picks an animation:
+;; idle / walk / run from his speed, the headbutt when he attacks, upside down (rolled over, same facing) while he hangs.
+;; Daxter's own model is hidden unless *dax-skin-hide-daxter* is #f. Needs the spydroid model (skel-spydroid-orig) in the level:
+;; when it is not there the bot still parks and Daxter stays visible.
+
+(define *dax-skin-on* #t)              ;; #f = no skin, the bot only parks
+(define *dax-skin-hide-daxter* #t)     ;; #t = Daxter himself is not drawn while the droid stands in for him
+(define *dax-skin-scale* 1.0)          ;; droid size
+(define *dax-skin-tube-scale* 1.0)     ;; droid size in the tube slide (1.0 = no change; about 0.4 stops it clipping through the tube)
+(define *dax-skin-hang-lift* 8192.0)   ;; hanging: how far above Daxter's origin the droid's feet are (4096 = 1 m). Raise it if the droid hangs too low
+(define *dax-skin-hang-yaw* 0.0)       ;; extra turn while hanging (65536 = 360 degrees; 32768 turns the droid round)
+(define *dax-skin-flip-speed* 4.0)     ;; turning over takes 1 / this seconds
+(define *dax-state-log* #t)            ;; print every new Daxter state name (to find the attack state)
+(define *dax-last-state* #f)
+(define *dax-bot-at-jak* #t)          ;; #t: the bot waits at the fake Jak (a manipy the target spawned). #f: it stays where it is
+(define *dax-bot-follow-dist* 0.0)     ;; 0 = off: the bot stays where it is. > 0: it jumps to Daxter when he walks further than this from it while on his feet (20480 = 5 m)
+(define *dax-bot-pin* #t)              ;; #t: the bot is held in place every frame (it cannot fall into the lava)
+(define *blast-dax-park* (new 'global 'vector))   ;; where the bot waits
+
+(deftype blast-dax-skin (process-drawable)
+  ((last-pos  vector  :inline)
+   (cur-anim  int32)
+   (hid       int32)    ;; 1 = this process hid Daxter
+   (flip      float)    ;; 0 = upright, 1 = upside down
+   (atk       int32)    ;; 0 = none, 1 = headbutt jump, 2 = headbutt landing
+   (prev-atk  int32)
+   )
+  (:state-methods
+    active
+    )
+  )
+
+(defun blast-dax-find ()
+  ;; the first blast-dax-skin in the entity pool, or #f
+  (let ((p (-> *entity-pool* child))
+        (found (the-as process #f))
+        )
+    (while (and p (not found))
+      (if (type? (-> p 0) blast-dax-skin)
+          (set! found (the-as process (-> p 0)))
+          )
+      (set! p (-> p 0 brother))
+      )
+    found
+    )
+  )
+
+(defbehavior blast-dax-play blast-dax-skin ((idx int))
+  ;; switch the looping animation to art-group entry IDX (spydroid-orig: 3 idle, 4 walk, 5 run)
+  (when (!= (-> self cur-anim) idx)
+    (set! (-> self cur-anim) idx)
+    (ja-channel-push! 1 (seconds 0.15))
+    (ja :group! (-> self draw art-group data idx) :num! min)
+    )
+  0
+  )
+
+(defbehavior blast-dax-skin-update blast-dax-skin ()
+  (cond
+    ((or (not *target*) (not *blast-bot-indax*) (not (blast-bot-find)))
+     ;; the segment is over (or the bot is gone): the droid goes. Nothing runs after this.
+     (deactivate self)
+     )
+    (else
+      (let* ((st (blast-bot-jak-state))
+             (hang (blast-bot-state-prefix? st "target-indax-hang" 17))
+             (tube (blast-bot-state-prefix? st "target-tube" 11))
+             (pos (-> *target* control trans))
+             (dt (seconds-per-frame))
+             (dx (- (-> pos x) (-> self last-pos x)))
+             (dz (- (-> pos z) (-> self last-pos z)))
+             (spd (/ (sqrtf (+ (* dx dx) (* dz dz))) dt))
+             (yq (new 'stack-no-clear 'quaternion))
+             (fq (new 'stack-no-clear 'quaternion))
+             )
+        (when (and *dax-state-log* (!= st *dax-last-state*))
+          (set! *dax-last-state* st)
+          (format 0 "Daxter state: ~A~%" st)
+          )
+        (vector-copy! (-> self last-pos) pos)
+        ;; Daxter himself
+        (cond
+          (*dax-skin-hide-daxter*
+            (logior! (-> *target* draw status) (draw-control-status no-draw))
+            (set! (-> self hid) 1)
+            )
+          ((nonzero? (-> self hid))
+           (logclear! (-> *target* draw status) (draw-control-status no-draw))
+           (set! (-> self hid) 0)
+           )
+          )
+        ;; roll over while hanging (around the droid's own forward axis, so it keeps facing the way Daxter faces)
+        (seek! (-> self flip) (if hang 1.0 0.0) (* *dax-skin-flip-speed* dt))
+        (vector-copy! (-> self root trans) pos)
+        (+! (-> self root trans y) (* *dax-skin-hang-lift* (-> self flip)))
+        (quaternion-vector-angle! yq *up-vector*
+                                  (+ (quaternion-y-angle (-> *target* root quat)) (* *dax-skin-hang-yaw* (-> self flip))))
+        (quaternion-vector-angle! fq *z-vector* (* 32768.0 (-> self flip)))
+        (quaternion*! (-> self root quat) yq fq)
+        ;; Square = the droid's headbutt (jump, then landing). Only the button counts, every press restarts it.
+        (when (cpad-pressed? 0 square)
+          (set! (-> self atk) 1)
+          (set! (-> self cur-anim) -1)
+          (ja-channel-push! 1 (seconds 0.05))
+          (ja :group! spydroid-orig-attack-jump-ja :num! min)
+          )
+        (let ((sc (if tube *dax-skin-tube-scale* *dax-skin-scale*)))
+          (set-vector! (-> self root scale) sc sc sc 1.0)
+          )
+        ;; animation
+        (cond
+          ((= (-> self atk) 1)
+           (ja :num! (seek!))
+           (when (ja-done? 0)
+             (set! (-> self atk) 2)
+             (ja :group! spydroid-orig-attack-land-ja :num! min)
+             )
+           )
+          ((= (-> self atk) 2)
+           (ja :num! (seek!))
+           (when (ja-done? 0)
+             (set! (-> self atk) 0)
+             (set! (-> self cur-anim) -1)
+             )
+           )
+          ((< spd 3000.0)
+           (blast-dax-play 3)
+           (ja :num! (loop!))
+           )
+          (hang
+            ;; moving along the net: the walk, slower
+            (blast-dax-play 4)
+            (ja :num! (loop! (fmax 0.4 (fmin 1.2 (/ spd 12288.0)))))
+            )
+          ((< spd 20000.0)
+           (blast-dax-play 4)
+           (ja :num! (loop! (fmax 0.5 (fmin 1.5 (/ spd 16384.0)))))
+           )
+          (else
+            (blast-dax-play 5)
+            (ja :num! (loop! (fmax 0.6 (fmin 2.0 (/ spd 24576.0)))))
+            )
+          )
+        )
+      )
+    )
+  0
+  )
+
+(defstate active (blast-dax-skin)
+  :virtual #t
+  :trans (behavior ()
+    (blast-dax-skin-update)
+    0
+    )
+  :code sleep-code
+  :post ja-post   ;; plain trsqv root: transform-post would call update-transforms on it, which only collide-shapes have (that was the crash)
+  )
+
+(defbehavior blast-dax-skin-init-by-other blast-dax-skin ()
+  (set! (-> self root) (new 'process 'trsqv))
+  (if *target*
+      (vector-copy! (-> self root trans) (-> *target* control trans))
+      )
+  (vector-copy! (-> self last-pos) (-> self root trans))
+  (quaternion-identity! (-> self root quat))
+  (set-vector! (-> self root scale) *dax-skin-scale* *dax-skin-scale* *dax-skin-scale* 1.0)
+  (initialize-skeleton self (spybot-skel) (the-as pair 0))
+  (set! (-> self cur-anim) 3)
+  (set! (-> self hid) 0)
+  (set! (-> self flip) 0.0)
+  (set! (-> self atk) 0)
+  (set! (-> self prev-atk) 0)
+  (ja-channel-set! 1)
+  (ja :group! (-> self draw art-group data 3) :num! min)
+  (format 0 "Blast Bot: Daxter skin spawned~%")
+  (go-virtual active)
+  )
+
+(defmethod deactivate ((this blast-dax-skin))
+  "Daxter is drawn again. If the bot is gone too, the parked flags are cleared (nothing else would)."
+  (when (and (nonzero? (-> this hid)) *target*)
+    (logclear! (-> *target* draw status) (draw-control-status no-draw))
+    )
+  (set! (-> this hid) 0)
+  (when (not (blast-bot-find))
+    (set! *blast-bot-indax* #f)
+    (set! *blast-bot-spy-active* #f)
+    )
+  (call-parent-method this)
+  (none)
+  )
+
+(defun blast-dax-find-jak ()
+  ;; While you play Daxter you are the target, and Jak is only a fake manipy the target spawned: (-> *target* manipy),
+  ;; which is also its first child. #f when there is none.
+  (let ((jp (the-as process-drawable #f)))
+    (when *target*
+      (if (-> *target* manipy)
+          (set! jp (as-type (ppointer->process (-> *target* manipy)) process-drawable))
+          )
+      (if (and (not jp) (-> *target* child))
+          (set! jp (as-type (-> *target* child 0) process-drawable))
+          )
+      )
+    jp
+    )
+  )
+
+(defun blast-dax-update ((this blast-bot-player))
+  ;; Called every frame from blast-bot-regrab. Enter / leave the Daxter segment, park the bot, feed the health bar,
+  ;; and keep the skin alive while it lasts.
+  (let* ((st (blast-bot-jak-state))
+         (raw (blast-bot-state-prefix? st "target-indax" 12))
+         (tube (blast-bot-state-prefix? st "target-tube" 11))
+         ;; the Daxter mode is global: it also holds in the tube after the segment, and when the bot is respawned in the middle of it
+         (now (begin
+                (cond
+                  (raw (set! *blast-dax-mode* #t))
+                  ((and *blast-dax-mode* tube) #t)
+                  (else (set! *blast-dax-mode* #f))
+                  )
+                *blast-dax-mode*
+                ))
+         )
+    (cond
+      ((and now (not *blast-bot-indax*))
+       (format 0 "Blast Bot: Daxter segment (~A): the bot parks next to him, the spydroid is Daxter's skin~%" st)
+       (set! *blast-bot-indax* #t)
+       (set! *blast-bot-spy-active* #t)
+       (vector-copy! *blast-dax-park* (-> this root trans))
+       (when *camera*
+         (send-event *camera* 'change-target *target*)
+         )
+       )
+      ((and (not now) *blast-bot-indax*)
+       (format 0 "Blast Bot: Daxter segment over (~A)~%" st)
+       (set! *blast-bot-indax* #f)
+       (set! *blast-bot-spy-active* #f)
+       (let ((sk (blast-dax-find)))
+         (if sk
+             (deactivate sk)
+             )
+         )
+       ;; camera goes back to the bot once Jak is put back into it (see blast-bot-regrab)
+       (set! *blast-bot-continue-time* (current-time))
+       (set! *blast-bot-cam-pending* #t)
+       )
+      )
+    (when (and *blast-bot-indax* *target*)
+      (let ((hang (blast-bot-state-prefix? st "target-indax-hang" 17))
+            (mx (-> *target* fact health-max))
+            )
+        ;; Daxter's health for the bar in the middle
+        (set! *blast-dax-hud-health* (if (< 0.0 mx) (/ (-> *target* fact health) mx) 1.0))
+        ;; The bot waits at the fake Jak who stands around in this segment.
+        (when *dax-bot-at-jak*
+          (let ((jp (blast-dax-find-jak)))
+            (if jp
+                (vector-copy! *blast-dax-park* (-> jp root trans))
+                )
+            )
+          )
+        ;; The bot waits where Daxter starts (the cutscene moves him after the bot was parked): it jumps to him while he is on his
+        ;; feet and has walked away, and holds still (cannot fall into the lava) while he hangs.
+        (when (and (not hang)
+                   (< 0.0 *dax-bot-follow-dist*)
+                   (< *dax-bot-follow-dist* (vector-vector-distance *blast-dax-park* (-> *target* control trans)))
+                   )
+          (vector-copy! *blast-dax-park* (-> *target* control trans))
+          (blast-bot-teleport-to this *blast-dax-park*)
+          )
+        (if *dax-bot-pin*
+            (blast-bot-teleport-to this *blast-dax-park*)
+            )
+        )
+      ;; nothing may kill the parked bot (its death would kill Jak / Daxter)
+      (set! (-> this health) (-> this max-health))
+      (when (and *dax-skin-on* (not (blast-dax-find)))
+        (if (spybot-art-ready?)
+            (process-spawn blast-dax-skin
+                           :init blast-dax-skin-init-by-other
+                           :name "blast-dax-skin"
+                           :to *entity-pool*
+                           )
+            (when (zero? (logand (current-time) 255))
+              (format 0 "Blast Bot: the spydroid model is not loaded in this level, no Daxter skin~%")
+              )
+            )
+        )
+      )
+    )
+  (none)
+  )
+
+;; REPL helper: lists every process-drawable within 60 m of Jak/Daxter (name | type | distance in m), to find the process of the Jak
+;; who stands around during the Daxter segment. Run it in the segment:  (blast-dax-dump)
+(define-extern blast-dax-dump-tree (function (pointer process-tree) int))   ;; it calls itself
+(defun blast-dax-dump-tree ((pp (pointer process-tree)))
+  (while pp
+    (let ((p (-> pp 0)))
+      (when (type? p process-drawable)
+        (let ((pd (the-as process-drawable p)))
+          (when (nonzero? (-> pd root))
+            (let ((d (vector-vector-distance (-> pd root trans) (-> *target* control trans))))
+              (if (< d 245760.0)
+                  (format #t "~A | ~A | ~D m~%" (-> pd name) (-> pd type) (the int (/ d 4096.0)))
+                  )
+              )
+            )
+          )
+        )
+      (blast-dax-dump-tree (-> p child))
+      (set! pp (-> p brother))
+      )
+    )
+  0
+  )
+
+(defun blast-dax-dump ()
+  (if *target*
+      (blast-dax-dump-tree (-> *active-pool* child))
+      )
+  0
+  )
+

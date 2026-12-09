@@ -145,6 +145,11 @@
 ;; L2 spy-bot (blastbot-spybot.gc). While *blast-bot-spy-active* the bot stands idle: no steering, jumping, dash, hover,
 ;; shield or shooting, and the camera zooms in (*blast-bot-spy-cam-zoom*, 1.0 = the normal distance) on the droid.
 (define *blast-bot-spy-active* #f)
+;; Daxter segment (volcano): while Jak is Daxter (the target-indax-* states) the bot is parked crouched (it reuses the spy-bot idle above:
+;; no steering, no shooting, bunker dip) and a spydroid skin follows Daxter instead (blast-dax-update, blastbot-spybot.gc).
+(define *blast-bot-indax* #f)
+;; #t from the first target-indax-* state until Jak is neither Daxter nor in the tube any more. Global, so it survives the bot being despawned and respawned in the middle.
+(define *blast-dax-mode* #f)
 ;; Triangle near a turret mounts the bot without changing Jak's native turret state.
 (define *blast-bot-turret* (the-as (pointer process) #f))
 (define *blast-bot-turret-depth* 8192.0)
@@ -157,6 +162,7 @@
 (define *blast-bot-spy-turret-speed* 5461.33)   ;; while spying, the turret spins this fast, in angle units per second (65536 = 360 degrees: 5461 = 30 degrees/s, one turn in 12 s)
 (define *blast-bot-spy-turret-angle* 0.0)
 (define-extern spybot-toggle (function none))
+(define-extern blast-dax-update (function blast-bot-player none))   ;; blastbot-spybot.gc
 
 
 (defun blast-bot-attacker? ((p process))
@@ -2721,6 +2727,11 @@
 (define *bbh-jump-h* 8)
 (define *bbh-gap* 6)         ;; health <-> shield (and weapon <-> heat)
 (define *bbh-jump-gap* 8)    ;; jump bar <-> health
+;; Daxter segment: the bot's own bars are hidden and Daxter's health is the only bar, bottom centre
+(define *blast-dax-hud-health* 1.0)   ;; 0..1, written by blast-dax-update (blastbot-spybot.gc)
+(define *bbh-dax-bar-w* 160)
+(define *bbh-dax-bar-h* 16)
+(define *bbh-dax-margin-y* 30)   ;; gap to the bottom screen edge
 
 (deftype blast-bot-hud (hud)
   ()
@@ -2739,11 +2750,32 @@
      )
   )
 
+;; Daxter segment: only Daxter's health, in the middle at the bottom. Reuses the health bar's sprites 3-5; the other bars are hidden.
+(defun blast-dax-bar-draw ((this blast-bot-hud))
+  (let* ((bw *bbh-dax-bar-w*)
+         (fbw (the float bw))
+         (bx (/ (- 512 bw) 2))
+         (by (- (- 416 *bbh-dax-margin-y*) *bbh-dax-bar-h*))
+         (hp (fmax 0.0 (fmin 1.0 *blast-dax-hud-health*)))
+         (r (if (< hp 0.5) 255 (the int (* 510.0 (- 1.0 hp)))))
+         (g (if (< hp 0.5) (the int (* 510.0 hp)) 220))
+         )
+    (bbh-bar! this 0 0 0 0 0 0 #f 0 0 0 0 0 0)
+    (bbh-bar! this 6 0 0 0 0 0 #f 0 0 0 0 0 0)
+    (bbh-bar! this 9 0 0 0 0 0 #f 0 0 0 0 0 0)
+    (bbh-bar! this 12 0 0 0 0 0 #f 0 0 0 0 0 0)
+    (bbh-bar! this 3 bx by bw *bbh-dax-bar-h* (the int (* fbw hp)) #t r g 0 70 20 20)
+    )
+  0
+  )
+
 (defmethod draw ((this blast-bot-hud))
   (when (not *blast-bot-hud-drawn*)
     (set! *blast-bot-hud-drawn* #t)
     (format 0 "Blast Bot HUD: first draw~%")
     )
+  (if *blast-bot-indax*
+      (blast-dax-bar-draw this)
   (let* ((bw *bbh-bar-w*)
          (fbw (the float bw))
          (lx *bbh-margin-x*)
@@ -2804,7 +2836,7 @@
       (bbh-bar! this 12 rx ht-y bw *bbh-sh-h* (the int (* fbw h)) #t
                 (if blink 120 255) (if hot 0 cg) (if hot 0 cb) 90 90 90)
       )
-    )
+    ))
   ;; sprites 15-29 + strings 0-2: the minion boxes, top left (blastbot-allyhud.gc)
   (ahud-draw-boxes this 15)
   (blast-wheel-draw this 15)
@@ -3879,6 +3911,70 @@
     )
   )
 
+;; Does the name of state ST start with PRE (N = the length of PRE)?
+(defun blast-bot-state-prefix? ((st object) (pre string) (n int))
+  (let ((name (if st (symbol->string (the-as symbol st)) (the-as string #f)))
+        (i 0)
+        (ok #t)
+        )
+    (if (not name)
+        (set! ok #f)
+        (while (and ok (< i n))
+          (if (!= (-> name data i) (-> pre data i))
+              (set! ok #f)
+              )
+          (+! i 1)
+          )
+        )
+    ok
+    )
+  )
+
+;; Does string S contain PRE somewhere (N = the length of PRE)?
+(defun blast-bot-string-has? ((s string) (pre string) (n int))
+  (let ((found #f)
+        (i 0)
+        )
+    (when s
+      (while (and (not found) (nonzero? (-> s data i)))
+        (let ((j 0)
+              (ok #t)
+              )
+          (while (and ok (< j n))
+            (if (!= (-> s data (+ i j)) (-> pre data j))
+                (set! ok #f)
+                )
+            (+! j 1)
+            )
+          (if ok
+              (set! found #t)
+              )
+          )
+        (+! i 1)
+        )
+      )
+    found
+    )
+  )
+
+;; Jak is Daxter (the volcano hanging-nets segment): target-indax-start, target-indax-hang-stance ... The tube slide that follows
+;; (target-tube-*) belongs to it too, but only when it comes straight out of the segment (other levels use tubes with Jak).
+(defun blast-bot-indax-state? ((st object))
+  (or (blast-bot-state-prefix? st "target-indax" 12)
+      (and *blast-dax-mode* (blast-bot-state-prefix? st "target-tube" 11))
+      )
+  )
+
+;; The bot must not run after Jak (teleport to him / put him back) while the Daxter task is going on: the cutscene before it moves Jak to
+;; Daxter's start, which is not where the bot belongs. From the end of the intro cutscene (task node closed) to the end of the task.
+(defun blast-dax-block-follow? ()
+  (or *blast-dax-mode*
+      (and (task-node-closed? (game-task-node volcano-darkeco-indax-1-introduction))
+           (not (task-node-closed? (game-task-node volcano-darkeco-indax-1)))
+           )
+      )
+  )
+
 ;; Point the camera at the bot, except while Jak is in a gun turret. cam-turret (target-turret.gc) takes the camera's focus, casts it to
 ;; `target` and reads its turret handle: with the bot as focus that is garbage, and the game crashes right after the spawn.
 (defun blast-bot-aim-camera ((bot process))
@@ -3944,6 +4040,7 @@
       (blast-bot-pilot-state? st)   ;; Jak is in a vehicle (mission / race / scripted ride): never fight for him, blast-bot-merge-update turns it into a ride
       (< (current-time) (+ *blast-bot-flut-pending* (seconds 2.5)))   ;; Jak was just let go to mount the wild flut (flut-wild.gc)
       (blast-bot-turret-state? st)   ;; Jak is in a gun turret: do not touch him
+      (blast-bot-indax-state? st)   ;; Jak is Daxter (volcano nets): the bot stays parked, blast-dax-update handles it
       (blast-bot-flut-state? st)   ;; Jak is a flut: blast-bot-flut-update (blastbot-vehicle.gc) holds him in the bot, leave him alone
       (= st 'target-hit) (= st 'target-death) (= st 'target-continue))
   )
@@ -4019,12 +4116,15 @@
   ;; into the bot (blacklist instead of a list of allowed states, so unexpected post-cutscene states work too).
   ;; elevator ride bookkeeping (put the bot back on the jumped platform, camera debug / snap): blastbot-elevator.gc
   (blast-bot-elevator-update this)
+  (blast-dax-update this)   ;; Daxter segment: park the bot, spydroid skin on Daxter (blastbot-spybot.gc)
   (when *target*
     ;; The elevator does not teleport Jak itself: it only reads Jak's `teleporting` focus status (teleport-check in elevator.gc)
     ;; and jumps to the path point nearest to him. So that flag is the exact moment the game moves Jak somewhere else.
     ;; When it is set and Jak is no longer next to the bot, the bot goes with him right away (the distance check below is only
     ;; the fallback for moves without the flag).
     (when (and (focus-test? *target* teleporting)
+               (not *blast-bot-indax*)
+               (not (blast-dax-block-follow?))
                (or (not (blast-bot-pilot-state? (if (-> *target* next-state) (-> *target* next-state name) #f)))
                    (not (blast-bot-ride?)))
                (< 0.0 *blast-bot-follow-dist*)
@@ -4053,6 +4153,9 @@
       )
     ;; Distance fallback runs every frame, not only on the 0.25-second regrab retry.
     (when (and (< 0.0 *blast-bot-follow-dist*)
+               (not *blast-bot-indax*)
+               (not (blast-dax-block-follow?))
+               (not *blast-bot-spy-active*)   ;; the droid is out: Jak rides it far from the crouched bot, which must stay put (L2 summons it)
                (or (not (blast-bot-pilot-state? (if (-> *target* next-state) (-> *target* next-state name) #f)))
                    (not (blast-bot-ride?)))
                (zero? *blast-bot-despawn-step*)
@@ -4098,6 +4201,7 @@
       (when (and st
                  (>= (current-time) (-> this ride-retry))
                  (not (blast-bot-jak-busy? st))
+                 (not (blast-dax-block-follow?))            ;; Daxter task: the bot stays out of it
                  (zero? *blast-bot-despawn-step*)           ;; not while the bot is being removed
                  (not (-> *art-control* active-stream)) ;; no cutscene stream playing
                  (not (blast-bot-scene-active?)))       ;; and no cutscene loading or playing
@@ -4735,7 +4839,7 @@
         )
     ;; L2: launch the spy droid / summon the bot to it (blastbot-spybot.gc). Handled here, in the bot's own state, so it does
     ;; not depend on how your mod code calls blast-bot-pad-check.
-    (when (and (cpad-pressed? 0 l2) (not (blast-bot-ride?)))
+    (when (and (cpad-pressed? 0 l2) (not (blast-bot-ride?)) (not *blast-bot-indax*))
       (format 0 "Spy bot: L2 pressed~%")
       (spybot-toggle)
       )
@@ -5157,6 +5261,7 @@
   (set! *blast-bot-green-next* (the-as time-frame 0))
   (set! *blast-bot-green-trail-next* (the-as time-frame 0))
   (set! *blast-bot-barricade-phase* 0)
+  (set! *blast-bot-indax* #f)
   (format 0 "Blast Bot: leg limbs with spheres: ~D~%" *blast-bot-leg-limbs*)
   ;; same constructor + setup as bombbot.gc. The plain collide-shape + (collide-list-enum player) combo printed
   ;; "Unsupported collide-list-enum" and left the shape half-initialised. Enemies find the bot via the aggro shape below.
@@ -5319,6 +5424,8 @@
              (zero? *blast-bot-despawn-step*)
              (blast-bot-jak-alive?)
              (= (blast-bot-jak-state) 'target-grab-ride)
+             (not (blast-dax-block-follow?))                      ;; the Daxter task: the bot does not go to Daxter's start
+             (not (blast-bot-string-has? (-> cp name) "indax" 5))   ;; (the intro cutscene sends Jak to a continue point of that task)
              )
     (set! *blast-bot-continue-time* (current-time))
     (set! *blast-bot-cam-pending* #t)
