@@ -150,6 +150,7 @@
 (define *blast-bot-indax* #f)
 ;; #t from the first target-indax-* state until Jak is neither Daxter nor in the tube any more. Global, so it survives the bot being despawned and respawned in the middle.
 (define *blast-dax-mode* #f)
+(define *blast-dax-last-time* (the-as time-frame 0))   ;; when the Daxter mode was last on (the bot comes back by itself after dying in it)
 ;; Triangle near a turret mounts the bot without changing Jak's native turret state.
 (define *blast-bot-turret* (the-as (pointer process) #f))
 (define *blast-bot-turret-depth* 8192.0)
@@ -4692,6 +4693,17 @@
   :virtual #t
   :event (behavior ((proc process) (argc int) (message symbol) (block event-message-block))
     (case message
+      (('push-trans)
+       ;; conveyor belts (conveyor.gc) send this every frame while something stands on them: param 0 is how far to move this frame.
+       ;; Jak turns it into a decaying velocity, the bot just moves by it (sideways only, the ground check follows the height).
+       (let ((d (the-as vector (-> block param 0))))
+         (when (and d (not *blast-bot-indax*))
+           (+! (-> self root trans x) (-> d x))
+           (+! (-> self root trans z) (-> d z))
+           )
+         )
+       #t
+       )
       (('blow-wall)
        ;; the Blow Barricade mission (task-manager-blow-barricade) asks the bot to go and blow the wall
        (when (zero? *blast-bot-barricade-phase*)

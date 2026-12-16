@@ -145,7 +145,8 @@
               ((or (focus-test? *target* dead)
                    (not st)                      ;; Jak has no state yet (still being set up)
                    (= st 'target-title)          ;; title screen / menu: it has its own Jak, never spawn there
-                   (blast-bot-jak-busy-no-mech? st)   ;; the mech does not hold the spawn back
+                   ;; the mech does not hold the spawn back, and neither does the Daxter segment (the bot just parks there)
+                   (and (blast-bot-jak-busy-no-mech? st) (not (blast-bot-indax-state? st)))
                    (-> *art-control* active-stream)
                    ;; the fixed 16k pool slot is busy (loading / menu): spawning now would put the bot in the default pool,
                    ;; which compacts during loads and moves the bot in memory (that crashed the game)
@@ -469,6 +470,11 @@
 
     (defun runs-on-jak-spawn ()
       ;; Code here runs every time jak spawns (loading a file new game or death)   
+      ;; Died / reloaded in the Daxter segment (it was running less than a minute ago): the bot comes back by itself,
+      ;; even if it had been dismissed with L1 + Triangle there. No L1 + R3 needed.
+      (when (and (nonzero? *blast-dax-last-time*) (not (time-elapsed? *blast-dax-last-time* (seconds 60))))
+        (set! *blast-bot-dismissed* #f)
+        )
       (blast-bot-spawn-pending!)
       (none)
       )

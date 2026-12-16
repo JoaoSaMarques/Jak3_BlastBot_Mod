@@ -889,12 +889,17 @@
 (define *dax-skin-on* #t)              ;; #f = no skin, the bot only parks
 (define *dax-skin-hide-daxter* #t)     ;; #t = Daxter himself is not drawn while the droid stands in for him
 (define *dax-skin-scale* 1.0)          ;; droid size
+(define *dax-skin-tube-lift* 0.0)      ;; the droid is drawn this much higher in the tube slide (4096 = 1 m); only the picture, Daxter himself is not moved
+(define *dax-tube-start-lift* 4096.0)  ;; Daxter really is put this much higher when the tube section starts (and once more when he starts walking in it), 0 = never. 4096 = 1 m
+(define *dax-tube-stage* 0)            ;; 0 = tube not entered yet, 1 = lifted at target-tube-start, 2 = lifted at target-tube-walk
 (define *dax-skin-tube-scale* 1.0)     ;; droid size in the tube slide (1.0 = no change; about 0.4 stops it clipping through the tube)
 (define *dax-skin-hang-lift* 8192.0)   ;; hanging: how far above Daxter's origin the droid's feet are (4096 = 1 m). Raise it if the droid hangs too low
 (define *dax-skin-hang-yaw* 0.0)       ;; extra turn while hanging (65536 = 360 degrees; 32768 turns the droid round)
 (define *dax-skin-flip-speed* 4.0)     ;; turning over takes 1 / this seconds
 (define *dax-state-log* #t)            ;; print every new Daxter state name (to find the attack state)
 (define *dax-last-state* #f)
+(define *dax-hide-jak* #t)             ;; #t: the fake Jak (manipy) is not drawn during the Daxter segment
+(define *dax-jak-hidden* #f)           ;; this code has hidden him (so it knows to show him again)
 (define *dax-bot-at-jak* #t)          ;; #t: the bot waits at the fake Jak (a manipy the target spawned). #f: it stays where it is
 (define *dax-bot-follow-dist* 0.0)     ;; 0 = off: the bot stays where it is. > 0: it jumps to Daxter when he walks further than this from it while on his feet (20480 = 5 m)
 (define *dax-bot-pin* #t)              ;; #t: the bot is held in place every frame (it cannot fall into the lava)
@@ -953,6 +958,11 @@
              (dx (- (-> pos x) (-> self last-pos x)))
              (dz (- (-> pos z) (-> self last-pos z)))
              (spd (/ (sqrtf (+ (* dx dx) (* dz dz))) dt))
+             ;; walking = the stick is pushed (a platform carrying Daxter is not walking). The tube slide moves him without input: speed there.
+             (moving (if tube
+                         (< 3000.0 spd)
+                         (< 0.1 (-> *cpad-list* cpads 0 stick0-speed))
+                         ))
              (yq (new 'stack-no-clear 'quaternion))
              (fq (new 'stack-no-clear 'quaternion))
              )
@@ -976,6 +986,9 @@
         (seek! (-> self flip) (if hang 1.0 0.0) (* *dax-skin-flip-speed* dt))
         (vector-copy! (-> self root trans) pos)
         (+! (-> self root trans y) (* *dax-skin-hang-lift* (-> self flip)))
+        (if tube
+            (+! (-> self root trans y) *dax-skin-tube-lift*)
+            )
         (quaternion-vector-angle! yq *up-vector*
                                   (+ (quaternion-y-angle (-> *target* root quat)) (* *dax-skin-hang-yaw* (-> self flip))))
         (quaternion-vector-angle! fq *z-vector* (* 32768.0 (-> self flip)))
@@ -1006,7 +1019,7 @@
              (set! (-> self cur-anim) -1)
              )
            )
-          ((< spd 3000.0)
+          ((not moving)
            (blast-dax-play 3)
            (ja :num! (loop!))
            )
@@ -1074,6 +1087,17 @@
   (none)
   )
 
+;; Daxter fell through the floor at the very beginning of the tube: put him a little higher up.
+(defun blast-dax-lift-target ()
+  (let ((v (new 'stack-no-clear 'vector)))
+    (vector-copy! v (-> *target* control trans))
+    (+! (-> v y) *dax-tube-start-lift*)
+    (move-to-point! (-> *target* control) v)
+    (format 0 "Blast Bot: Daxter put ~D units higher at the tube start~%" (the int *dax-tube-start-lift*))
+    )
+  0
+  )
+
 (defun blast-dax-find-jak ()
   ;; While you play Daxter you are the target, and Jak is only a fake manipy the target spawned: (-> *target* manipy),
   ;; which is also its first child. #f when there is none.
@@ -1120,6 +1144,14 @@
        (format 0 "Blast Bot: Daxter segment over (~A)~%" st)
        (set! *blast-bot-indax* #f)
        (set! *blast-bot-spy-active* #f)
+       (when *dax-jak-hidden*
+         (let ((jh (blast-dax-find-jak)))
+           (if (and jh (nonzero? (-> jh draw)))
+               (logclear! (-> jh draw status) (draw-control-status no-draw))
+               )
+           )
+         (set! *dax-jak-hidden* #f)
+         )
        (let ((sk (blast-dax-find)))
          (if sk
              (deactivate sk)
@@ -1130,12 +1162,48 @@
        (set! *blast-bot-cam-pending* #t)
        )
       )
+    (if *blast-dax-mode*
+        (set! *blast-dax-last-time* (current-time))
+        )
+    ;; the start of the tube section: Daxter goes a bit higher (at target-tube-start, and again at the first target-tube-walk)
+    (cond
+      ((not *blast-dax-mode*)
+       (set! *dax-tube-stage* 0)
+       )
+      ((and *target* (< 0.0 *dax-tube-start-lift*))
+       (cond
+         ((and (< *dax-tube-stage* 1) (blast-bot-state-prefix? st "target-tube-start" 17))
+          (set! *dax-tube-stage* 1)
+          (blast-dax-lift-target)
+          )
+         ((and (< *dax-tube-stage* 2) (blast-bot-state-prefix? st "target-tube-walk" 16))
+          (set! *dax-tube-stage* 2)
+          (blast-dax-lift-target)
+          )
+         )
+       )
+      )
     (when (and *blast-bot-indax* *target*)
       (let ((hang (blast-bot-state-prefix? st "target-indax-hang" 17))
             (mx (-> *target* fact health-max))
             )
         ;; Daxter's health for the bar in the middle
         (set! *blast-dax-hud-health* (if (< 0.0 mx) (/ (-> *target* fact health) mx) 1.0))
+        ;; The fake Jak is invisible (set every frame: the game may switch him back on)
+        (let ((jh (blast-dax-find-jak)))
+          (when (and jh (nonzero? (-> jh draw)))
+            (cond
+              (*dax-hide-jak*
+               (logior! (-> jh draw status) (draw-control-status no-draw))
+               (set! *dax-jak-hidden* #t)
+               )
+              (*dax-jak-hidden*
+               (logclear! (-> jh draw status) (draw-control-status no-draw))
+               (set! *dax-jak-hidden* #f)
+               )
+              )
+            )
+          )
         ;; The bot waits at the fake Jak who stands around in this segment.
         (when *dax-bot-at-jak*
           (let ((jp (blast-dax-find-jak)))
