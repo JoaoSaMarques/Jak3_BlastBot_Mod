@@ -46,6 +46,9 @@
 (deftype blast-tank-part (process-drawable)
   ((kind  int32)   ;; 0 = body, 1 = turret (child of the body)
    (prev  vector :inline)   ;; body: the bot's position last frame (for *blast-tank-lead*)
+   (last-trans vector :inline)       ;; body: where the body was last frame (the turret needs it to read joint 3 reliably)
+   (last-quat  quaternion :inline)   ;; body: how the body was turned last frame
+   (jd    vector :inline)           ;; turret: where joint 3 sits relative to the body, in the body's own directions (learned while slow)
    )
   (:state-methods
     active
@@ -67,10 +70,126 @@
     )
   )
 
+;; Wasteland passengers (wland-passenger.gc) ride on the tank instead of following the car's own pose, so they stay as still as the tank.
+;; local = the seat position from the car's seat data, but measured from the tank's origin, in the tank's own directions.
+;; fills out (world position) and quat-out (their facing) and returns #t while the bot is riding with a tank, #f otherwise.
+(define *blast-tank-passenger-yaw* 32768.0)  ;; passenger facing relative to the tank: 32768 = turned around, 0 = same way as the tank
+(define *blast-tank-passenger-lean* #f)      ;; #t: passengers lean with the car's acceleration like in the original game
+
+;; the tank is for the wasteland cars (wvehicle and everything that inherits from it): not for the ship (h-warf), city vehicles
+;; (they get the fighter, blastbot-fighter.gc) or flying vehicles
+(defun blast-tank-wanted? ()
+  (let ((v (blast-bot-merge-vehicle)))
+    (if (and v
+             (blast-bot-ride?)
+             (blast-bot-vehicle-type? (the-as process v) 'wvehicle)
+             )
+        #t
+        #f
+        )
+    )
+  )
+
+;; every helper below takes the vehicle it is being asked about and only answers for the car the bot is merged with: the effects and passenger
+;; code run for ALL vehicles, and other cars must keep their own pose.
+(defun blast-tank-current ((v process))
+  ;; the tank body while the bot is riding with a tank on THIS vehicle, or #f
+  (let ((bot (blast-bot-find)))
+    (if (and bot v (blast-tank-wanted?) (= (the-as int v) (the-as int (blast-bot-merge-vehicle))))
+        (the-as blast-tank-part (blast-tank-find (the-as blast-bot-player bot)))
+        (the-as blast-tank-part #f)
+        )
+    )
+  )
+
+(defun blast-tank-seat-pose ((out vector) (local vector) (quat-out quaternion) (v process))
+  (let ((tank (blast-tank-current v)))
+    (when tank
+      (quaternion-rotate-local-y! quat-out (-> tank root quat) *blast-tank-passenger-yaw*)
+      (vector-orient-by-quat! out local (-> tank root quat))
+      (vector+! out out (-> tank root trans))
+      #t
+      )
+    )
+  )
+
+;; Turbo-boost  s, exhaust and damage smoke (wvehicle-effects.gc, vehicle-effects.gc): while riding with a tank they come out of the tank,
+;; in the tank's own directions, instead of out of the hidden car's pose (which tilts with the car; the thrusters also roll the flame 30 degrees).
+;; All positions are measured from the tank's origin: side, up, back (4096 = 1 m, negative z = behind).
+(define *blast-tank-thruster-x* 2457.6)    ;; two flames, one on each side of the tank's middle
+(define *blast-tank-thruster-y* 4096.0)
+(define *blast-tank-thruster-z* -20480.0)
+(define *blast-tank-thruster-roll* 0.0)    ;; roll of the flame around its own axis, 65536 = full turn (the car uses 5461.3335 = 30 degrees)
+(define *blast-tank-exhaust-x* 2048.0)     ;; two exhausts, they blow straight back
+(define *blast-tank-exhaust-y* 2048.0)
+(define *blast-tank-exhaust-z* -20480.0)
+(define *blast-tank-smoke-x* 2457.6)       ;; damage smoke, comes out on each side with the car's own direction (rotated with the tank)
+(define *blast-tank-smoke-y* 6144.0)
+(define *blast-tank-smoke-z* -16384.0)
+
+(defun blast-tank-thruster-pose ((out vector) (index int) (quat-out quaternion) (v process))
+  (let ((tank (blast-tank-current v)))
+    (when tank
+      (let ((local (new 'stack-no-clear 'vector)))
+        (set-vector! local
+                     (if (zero? index) (- *blast-tank-thruster-x*) *blast-tank-thruster-x*)
+                     *blast-tank-thruster-y*
+                     *blast-tank-thruster-z*
+                     1.0)
+        (vector-orient-by-quat! out local (-> tank root quat))
+        (vector+! out out (-> tank root trans))
+        (quaternion-rotate-local-z! quat-out (-> tank root quat) *blast-tank-thruster-roll*)
+        )
+      #t
+      )
+    )
+  )
+
+(defun blast-tank-exhaust-pose ((pos vector) (dir vector) (index int) (v process))
+  (let ((tank (blast-tank-current v)))
+    (when tank
+      (let ((local (new 'stack-no-clear 'vector)))
+        (set-vector! local
+                     (if (zero? index) (- *blast-tank-exhaust-x*) *blast-tank-exhaust-x*)
+                     *blast-tank-exhaust-y*
+                     *blast-tank-exhaust-z*
+                     1.0)
+        (vector-orient-by-quat! pos local (-> tank root quat))
+        (vector+! pos pos (-> tank root trans))
+        (set! (-> pos w) 1.0)
+        (set-vector! local 0.0 0.0 -1.0 1.0)
+        (vector-orient-by-quat! dir local (-> tank root quat))
+        (set! (-> dir w) 1.0)
+        )
+      #t
+      )
+    )
+  )
+
+(defun blast-tank-smoke-pose ((pos vector) (vel vector) (local-vel vector) (index int) (v process))
+  (let ((tank (blast-tank-current v)))
+    (when tank
+      (let ((local (new 'stack-no-clear 'vector)))
+        (set-vector! local
+                     (if (zero? index) (- *blast-tank-smoke-x*) *blast-tank-smoke-x*)
+                     *blast-tank-smoke-y*
+                     *blast-tank-smoke-z*
+                     1.0)
+        (vector-orient-by-quat! pos local (-> tank root quat))
+        (vector+! pos pos (-> tank root trans))
+        (set! (-> pos w) 1.0)
+        (vector-orient-by-quat! vel local-vel (-> tank root quat))
+        (set! (-> vel w) 1.0)
+        )
+      #t
+      )
+    )
+  )
+
 (defbehavior blast-tank-part-update blast-tank-part ()
   (let ((bot (blast-bot-find)))
     (cond
-      ((or (not bot) (not (blast-bot-ride?)) (not *blast-tank-enabled*))
+      ((or (not bot) (not (blast-tank-wanted?)) (not *blast-tank-enabled*))
        ;; the ride is over (or the bot is gone): the model goes, the turret with it. Nothing runs after this.
        (deactivate self)
        )
@@ -85,6 +204,8 @@
           (cond
             ((zero? (-> self kind))
              ;; body: placed from the bot
+             (vector-copy! (-> self last-trans) (-> self root trans))
+             (quaternion-copy! (-> self last-quat) (-> self root quat))
              (set-vector! off *blast-tank-dx* *blast-tank-dy* *blast-tank-dz* 1.0)
              (quaternion-copy! (-> self root quat) (-> (the-as blast-bot-player bot) root quat))
              (vector-orient-by-quat! off off (-> self root quat))
@@ -98,7 +219,20 @@
              )
             (else
               ;; turret: placed from the body's joint 3 (same as the factory tank), the offset follows the body's size
-              (let ((body (the-as blast-tank-part (ppointer->process (-> self parent)))))
+              (let ((body (the-as blast-tank-part (ppointer->process (-> self parent))))
+                    (j (new 'stack-no-clear 'vector))
+                    (d (new 'stack-no-clear 'vector))
+                    )
+                ;; Joint 3's bone matrix is only as new as the last time the body was drawn, so while the tank is fast it is a frame old and the
+                ;; turret would trail behind the body. The joint sits at a fixed spot in the body, so learn that spot (in the body's own
+                ;; directions, from last frame's pose, which is what the bone matrix belongs to) while the tank is slow, and rebuild the
+                ;; turret from the body's CURRENT pose with it.
+                (vector<-cspace! j (-> body node-list data 3))
+                (vector-! d (-> body root trans) (-> body last-trans))
+                (when (< (vector-length d) 400.0)
+                  (vector-! d j (-> body last-trans))
+                  (vector-inv-orient-by-quat! (-> self jd) d (-> body last-quat))
+                  )
                 (set-vector! off
                              (* *blast-tank-turret-dx* sx)
                              (* *blast-tank-turret-dy* sy)
@@ -106,7 +240,8 @@
                              1.0)
                 (quaternion-copy! (-> self root quat) (-> body root quat))
                 (vector-orient-by-quat! off off (-> self root quat))
-                (vector<-cspace! (-> self root trans) (-> body node-list data 3))
+                (vector-orient-by-quat! d (-> self jd) (-> body root quat))
+                (vector+! (-> self root trans) (-> body root trans) d)
                 (vector+! (-> self root trans) (-> self root trans) off)
                 (quaternion-rotate-y! (-> self root quat) (-> self root quat) (* *blast-tank-turret-yaw* 182.04445))
                 )
@@ -167,7 +302,7 @@
 
 ;; called every frame from blast-bot-regrab (blastbot-main-mod.gc), next to blast-fighter-update
 (defun blast-tank-update ((this blast-bot-player))
-  (when (and *blast-tank-enabled* (blast-bot-ride?) (not (blast-tank-find this)))
+  (when (and *blast-tank-enabled* (blast-tank-wanted?) (not (blast-tank-find this)))
     (if (art-group-get-by-name *level* "fac-robotank" (the-as (pointer level) #f))
         (process-spawn blast-tank-part 0 :init blast-tank-part-init-by-other :name "blast-tank" :to this)
         )

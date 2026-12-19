@@ -5,6 +5,11 @@
 ;; name in dgo: wland-passenger
 ;; dgos: DESRESC
 
+;; blastbot-tank.gc (GAME): while the Blast Bot rides with a tank, passengers sit on the tank instead of on the car
+(define-extern blast-bot-ride? (function symbol))
+(define-extern blast-tank-seat-pose (function vector vector quaternion process symbol))
+(define-extern *blast-tank-passenger-lean* symbol)
+
 ;; DECOMP BEGINS
 
 (deftype wland-passenger (citizen)
@@ -835,9 +840,24 @@
     (if (not s5-0)
         (return 0.0)
         )
-    (vehicle-method-66 s5-0 (-> this root trans) (-> this seat))
-    (let ((f0-1 (the float (-> s5-0 info rider seat-array (-> this seat) angle))))
-      (quaternion-rotate-local-y! (-> this root quat) (-> s5-0 root quat) f0-1)
+    (let ((f0-1 (the float (-> s5-0 info rider seat-array (-> this seat) angle)))
+          (local (new 'stack-no-clear 'vector))
+          (q (new 'stack-no-clear 'quaternion))
+          )
+      (set-vector! local
+                   (-> s5-0 info rider seat-array (-> this seat) position x)
+                   (-> s5-0 info rider seat-array (-> this seat) position y)
+                   (-> s5-0 info rider seat-array (-> this seat) position z)
+                   1.0)
+      (cond
+        ((blast-tank-seat-pose (-> this root trans) local q s5-0)
+         (quaternion-rotate-local-y! (-> this root quat) q f0-1)
+         )
+        (else
+          (vehicle-method-66 s5-0 (-> this root trans) (-> this seat))
+          (quaternion-rotate-local-y! (-> this root quat) (-> s5-0 root quat) f0-1)
+          )
+        )
       )
     )
   (let ((v1-15 (the-as vehicle (handle->process (-> this vehicle)))))
@@ -845,7 +865,7 @@
         (citizen-method-206 this)
         )
     )
-  (when (and *target* (focus-test? *target* pilot-riding))
+  (when (and *target* (focus-test? *target* pilot-riding) (or *blast-tank-passenger-lean* (not (blast-bot-ride?))))
     (let ((s4-0 (-> *target* pilot)))
       (when (nonzero? s4-0)
         (let ((s5-1 (new 'stack-no-clear 'matrix)))

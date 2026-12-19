@@ -330,12 +330,14 @@
       :gun-pitch-max 16384.0
       )
     :rider (new 'static 'vehicle-rider-info
-      :seat-count 1
+      :seat-count 2
       :rider-stance #x2
       :grab-rail-array #f
       :seat-array (new 'static 'inline-array vehicle-seat-info 4
         (new 'static 'vehicle-seat-info :position (new 'static 'vector :y 2007.04 :z 819.2 :w (the-as float #x10000)))
-        (new 'static 'vehicle-seat-info)
+        (new 'static 'vehicle-seat-info
+          :position (new 'static 'vector :y 8192.0 :z -15360.0 :w (the-as float #x20000))
+          )
         (new 'static 'vehicle-seat-info)
         (new 'static 'vehicle-seat-info)
         )
@@ -663,7 +665,7 @@
           :position (new 'static 'vector :x -2252.8 :y 819.2 :z -720.896 :w (the-as float #x10000))
           )
         (new 'static 'vehicle-seat-info
-          :position (new 'static 'vector :x 2252.8 :y 819.2 :z -720.896 :w (the-as float #x20000))
+          :position (new 'static 'vector :y 8192.0 :z -15360.0 :w (the-as float #x20000))
           )
         (new 'static 'vehicle-seat-info)
         (new 'static 'vehicle-seat-info)
@@ -995,7 +997,7 @@
           :position (new 'static 'vector :x -3072.0 :y 204.8 :z 12697.6 :w (the-as float #x10000))
           )
         (new 'static 'vehicle-seat-info
-          :position (new 'static 'vector :x 3072.0 :y 204.8 :z 12697.6 :w (the-as float #x20000))
+          :position (new 'static 'vector :y 8192.0 :z -15360.0 :w (the-as float #x20000))
           )
         (new 'static 'vehicle-seat-info)
         (new 'static 'vehicle-seat-info)
@@ -1363,14 +1365,16 @@
       :gun-pitch-max 16384.0
       )
     :rider (new 'static 'vehicle-rider-info
-      :seat-count 1
+      :seat-count 2
       :rider-stance #x2
       :grab-rail-array #f
       :seat-array (new 'static 'inline-array vehicle-seat-info 4
         (new 'static 'vehicle-seat-info
           :position (new 'static 'vector :x -2457.6 :y 3276.8 :z -1228.8 :w (the-as float #x10000))
           )
-        (new 'static 'vehicle-seat-info)
+        (new 'static 'vehicle-seat-info
+          :position (new 'static 'vector :y 8192.0 :z -15360.0 :w (the-as float #x20000))
+          )
         (new 'static 'vehicle-seat-info)
         (new 'static 'vehicle-seat-info)
         )
@@ -1690,14 +1694,16 @@
       :gun-pitch-max 16384.0
       )
     :rider (new 'static 'vehicle-rider-info
-      :seat-count 1
+      :seat-count 2
       :rider-stance #x2
       :grab-rail-array #f
       :seat-array (new 'static 'inline-array vehicle-seat-info 4
         (new 'static 'vehicle-seat-info
           :position (new 'static 'vector :y 1638.4 :z -5324.8 :w (the-as float #x10000))
           )
-        (new 'static 'vehicle-seat-info)
+        (new 'static 'vehicle-seat-info
+          :position (new 'static 'vector :y 8192.0 :z -15360.0 :w (the-as float #x20000))
+          )
         (new 'static 'vehicle-seat-info)
         (new 'static 'vehicle-seat-info)
         )
@@ -2027,7 +2033,7 @@
           :position (new 'static 'vector :x -4915.2 :y 4915.2 :z -4096.0 :w (the-as float #x10000))
           )
         (new 'static 'vehicle-seat-info
-          :position (new 'static 'vector :x 4915.2 :y 4915.2 :z -4096.0 :w (the-as float #x20000))
+          :position (new 'static 'vector :y 8192.0 :z -15360.0 :w (the-as float #x20000))
           )
         (new 'static 'vehicle-seat-info)
         (new 'static 'vehicle-seat-info)
@@ -2413,7 +2419,7 @@
           :position (new 'static 'vector :x -2252.8 :y 819.2 :z -720.896 :w (the-as float #x10000))
           )
         (new 'static 'vehicle-seat-info
-          :position (new 'static 'vector :x 2252.8 :y 819.2 :z -720.896 :w (the-as float #x20000))
+          :position (new 'static 'vector :y 8192.0 :z -15360.0 :w (the-as float #x20000))
           )
         (new 'static 'vehicle-seat-info)
         (new 'static 'vehicle-seat-info)
@@ -2734,14 +2740,16 @@
       :gun-pitch-max 16384.0
       )
     :rider (new 'static 'vehicle-rider-info
-      :seat-count 1
+      :seat-count 2
       :rider-stance #x2
       :grab-rail-array #f
       :seat-array (new 'static 'inline-array vehicle-seat-info 4
         (new 'static 'vehicle-seat-info
           :position (new 'static 'vector :y 1638.4 :z -5324.8 :w (the-as float #x10000))
           )
-        (new 'static 'vehicle-seat-info)
+        (new 'static 'vehicle-seat-info
+          :position (new 'static 'vector :y 8192.0 :z -15360.0 :w (the-as float #x20000))
+          )
         (new 'static 'vehicle-seat-info)
         (new 'static 'vehicle-seat-info)
         )
@@ -3069,7 +3077,7 @@
           :position (new 'static 'vector :x -2252.8 :y 819.2 :z -720.896 :w (the-as float #x10000))
           )
         (new 'static 'vehicle-seat-info
-          :position (new 'static 'vector :x 2252.8 :y 819.2 :z -720.896 :w (the-as float #x20000))
+          :position (new 'static 'vector :y 8192.0 :z -15360.0 :w (the-as float #x20000))
           )
         (new 'static 'vehicle-seat-info)
         (new 'static 'vehicle-seat-info)
@@ -3387,14 +3395,16 @@
       :gun-pitch-max 16384.0
       )
     :rider (new 'static 'vehicle-rider-info
-      :seat-count 1
+      :seat-count 2
       :rider-stance #x2
       :grab-rail-array #f
       :seat-array (new 'static 'inline-array vehicle-seat-info 4
         (new 'static 'vehicle-seat-info
           :position (new 'static 'vector :x -2457.6 :y 1187.84 :z -819.2 :w (the-as float #x10000))
           )
-        (new 'static 'vehicle-seat-info)
+        (new 'static 'vehicle-seat-info
+          :position (new 'static 'vector :y 8192.0 :z -15360.0 :w (the-as float #x20000))
+          )
         (new 'static 'vehicle-seat-info)
         (new 'static 'vehicle-seat-info)
         )
@@ -3719,7 +3729,7 @@
           :position (new 'static 'vector :x -2252.8 :y 819.2 :z -720.896 :w (the-as float #x10000))
           )
         (new 'static 'vehicle-seat-info
-          :position (new 'static 'vector :x 2252.8 :y 819.2 :z -720.896 :w (the-as float #x20000))
+          :position (new 'static 'vector :y 8192.0 :z -15360.0 :w (the-as float #x20000))
           )
         (new 'static 'vehicle-seat-info)
         (new 'static 'vehicle-seat-info)

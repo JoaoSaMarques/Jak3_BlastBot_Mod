@@ -1,0 +1,53 @@
+;;-*-Lisp-*-
+(in-package goal)
+
+;; name: blastbot-ride-physics.gc
+;; name in dgo: blastbot-ride-physics
+;; dgos: GAME
+
+;; Anti-flip for the vehicle the bot rides. The bot only follows the car's heading (it never rolls or pitches), so when the car
+;; tumbles the bot stays upright on a car that is spinning under it. While riding on the ground, a car that tilts further than
+;; *blast-bot-ride-max-tilt* is pulled back toward level every frame and the roll / pitch spin that is flipping it is damped.
+;; Heading and driving are not touched, and anything under the limit (hills, ramps, bumps) is plain physics.
+;; Compiled AFTER blastbot-main-mod.o and blastbot-vehicle.o. Called at the start of blast-bot-ride-follow (blastbot-vehicle.gc):
+;;   (blast-bot-ride-stabilize this v)
+;; All values are read every frame, so they can be changed live from the REPL.
+
+(define *blast-bot-ride-anti-flip* #t)         ;; #f: cars can flip over like in the original game
+(define *blast-bot-ride-max-tilt* 35.0)        ;; degrees away from level (roll or pitch) before the car is pulled back
+(define *blast-bot-ride-anti-flip-rate* 0.2)   ;; how much of the way back to level it goes each frame, 0 .. 1
+(define *blast-bot-ride-anti-flip-damp* 0.5)   ;; roll / pitch spin left each frame while it is past the limit, 0 = stopped, 1 = untouched
+
+(defun blast-bot-ride-stabilize ((this blast-bot-player) (v rigid-body-object))
+  (when (and *blast-bot-ride-anti-flip*
+             (not *blast-bot-ride-air*)
+             (nonzero? (-> v rbody))
+             )
+    (let* ((rb (-> v rbody))
+           (fwd (new 'stack-no-clear 'vector))
+           (qy (new 'stack-no-clear 'quaternion))
+           (limit (cos (* *blast-bot-ride-max-tilt* 182.04445)))
+           )
+      ;; the y component of the car's own up axis is 1.0 when level and falls as it tilts, so compare it with cos(limit)
+      (when (< (-> rb matrix vector 1 y) limit)
+        ;; the car's heading with the tilt taken out
+        (vector-copy! fwd (-> rb matrix vector 2))
+        (set! (-> fwd y) 0.0)
+        (when (< 0.01 (vector-length fwd))
+          (vector-normalize! fwd 1.0)
+          (quaternion-vector-angle! qy *up-vector* (vector-y-angle fwd))
+          (quaternion-slerp! (-> rb rotation) (-> rb rotation) qy *blast-bot-ride-anti-flip-rate*)
+          (quaternion-normalize! (-> rb rotation))
+          (quaternion->matrix (-> rb matrix) (-> rb rotation))
+          (vector-copy! (-> rb matrix trans) (-> rb position))
+          ;; only the roll / pitch spin (world x and z) is damped, so steering (spin around y) keeps working
+          (set! (-> rb ang-velocity x) (* *blast-bot-ride-anti-flip-damp* (-> rb ang-velocity x)))
+          (set! (-> rb ang-velocity z) (* *blast-bot-ride-anti-flip-damp* (-> rb ang-velocity z)))
+          (set! (-> rb ang-momentum x) (* *blast-bot-ride-anti-flip-damp* (-> rb ang-momentum x)))
+          (set! (-> rb ang-momentum z) (* *blast-bot-ride-anti-flip-damp* (-> rb ang-momentum z)))
+          )
+        )
+      )
+    )
+  (none)
+  )

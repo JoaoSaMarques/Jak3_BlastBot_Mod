@@ -464,19 +464,47 @@
 (define *blast-wave-min-fraction* 0.5)      ;; a tap throws this share of the full ring (half)
 (define *blast-wave-charge-start* (the-as time-frame 0))   ;; 0 = not charging
 (define *blast-wave-charge-fx* #t)          ;; Jak's red 2 charge-up glow grows at the bot's body while R1 is held (2x his size); #f = no visual
-(define *blast-wave-charge-height* -8192.0)  ;; glow height relative to the turret bone (= the main body's centre); + up, - down
+(define *blast-wave-charge-forward* 2048.0)  ;; how far the glow sits in front of the turret bone, along the ground, the way the bot faces (0.5 m). - = backwards
+(define *blast-wave-flare-alpha* 0.0)        ;; strength of the white starflash in the middle of the ring (372), x its normal alpha: 0 = gone, 1 = as in the original
+(define *blast-wave-spark-grow-min* 1.0)     ;; the sparks' size at the start of the charge, x their normal size
+(define *blast-wave-spark-grow-max* 2.0)     ;; ... and when fully charged
+(define *blast-wave-charge-height* -10240.0)  ;; glow height relative to the turret bone; + up, - down (-10240 = 2.5 m down, into the main body)
+(defun blast-wave-charge-end-fx ()
+  ;; charge over: the red 2 particles go back to Jak's gun, and the sparks back to their normal size (5 m, +-2 m)
+  (set! *red-2-charge-override* #f)
+  (set! (-> *part-id-table* 371 init-specs 2 initial-valuef) 20480.0)
+  (set! (-> *part-id-table* 371 init-specs 2 random-rangef) 8192.0)
+  (set! (-> *part-id-table* 372 init-specs 9 initial-valuef) 20.0)
+  (set! (-> *part-id-table* 372 init-specs 9 random-rangef) 40.0)
+  (none)
+  )
+
 (defun blast-wave-charge-place ((this blast-bot-player) (f float))
   ;; Every frame while R1 is held and charging: Jak's own red 2 charge-up (group-red-2-charge: the converging puffs 369-371, the starflash 372
   ;; and the ring 373), grown with the charge (f = 0..1) to 2x the sizes his gun uses.
   ;; Those particles always drew themselves at Jak's gun fire point (parked in grab-ride, so they never followed the bot). gun-part.gc now lets
   ;; them be centred on *red-2-charge-point* while *red-2-charge-override* is #t: set here to the bot's main body, cleared when the charge ends.
-  (let ((m (matrix-copy! (new 'stack-no-clear 'matrix) (-> this node-list data 6 bone transform))))
+  (let* ((m (matrix-copy! (new 'stack-no-clear 'matrix) (-> this node-list data 6 bone transform)))
+         (fwd (vector-z-quaternion! (new 'stack-no-clear 'vector) (-> this root quat)))
+         )
+    ;; "forward" = the way the bot itself faces, flattened onto the ground; never up or down
+    (set! (-> fwd y) 0.0)
+    (vector-normalize! fwd 1.0)
     (matrix->trans m *red-2-charge-point*)
+    (vector+*! *red-2-charge-point* *red-2-charge-point* fwd *blast-wave-charge-forward*)
     )
   (+! (-> *red-2-charge-point* y) *blast-wave-charge-height*)
   (set! *red-2-charge-override* #t)
   (set! (-> *part-id-table* 372 init-specs 2 initial-valuef) (lerp 6553.6 16384.0 f))
   (set! (-> *part-id-table* 373 init-specs 2 initial-valuef) (lerp 16384.0 28672.0 f))
+  ;; the white starflash (372): its alpha (normally 20, +40 random) scaled by *blast-wave-flare-alpha*; put back when the charge ends
+  (set! (-> *part-id-table* 372 init-specs 9 initial-valuef) (* 20.0 *blast-wave-flare-alpha*))
+  (set! (-> *part-id-table* 372 init-specs 9 random-rangef) (* 40.0 *blast-wave-flare-alpha*))
+  ;; the sparks (371) grow with the charge, from *blast-wave-spark-grow-min* to *blast-wave-spark-grow-max* times their normal size
+  (let ((k (lerp *blast-wave-spark-grow-min* *blast-wave-spark-grow-max* f)))
+    (set! (-> *part-id-table* 371 init-specs 2 initial-valuef) (* 20480.0 k))
+    (set! (-> *part-id-table* 371 init-specs 2 random-rangef) (* 8192.0 k))
+    )
   (launch-particles (-> *part-id-table* 369) *red-2-charge-point*)
   (launch-particles (-> *part-id-table* 370) *red-2-charge-point*)
   (launch-particles (-> *part-id-table* 371) *red-2-charge-point*)
@@ -550,7 +578,7 @@
          )
        )
       ((!= *blast-wave-charge-start* 0)
-       (set! *red-2-charge-override* #f)
+       (blast-wave-charge-end-fx)
        (set! *blast-wave-charge-start* 0)
        (set! (-> this next-shot) (+ (current-time) (seconds 0.2)))
        (when (blast-bot-heat-try-use 1.0)
@@ -1106,8 +1134,8 @@
 (define *blast-bot-blue-charge-time* 2.0)         ;; seconds of holding before the glow + new look
 (define *blast-bot-blue-bolt-speed* 819200.0)     ;; charged bolt speed (units per second)
 (define *blast-bot-blue-bolt-fx-start* 24576.0)   ;; the bolt's glow particles + flare only start this far (6 m) from the barrel, so they don't white out the screen at the muzzle
-(define *blast-bot-blue-muzzle-scale* 0.6)         ;; size of the tank's muzzle flash (1.0 = as big as the tank's)
-(define *blast-bot-blue-muzzle-alpha* 0.6)         ;; strength of the tank's muzzle flash (1.0 = as bright as the tank's)
+(define *blast-bot-blue-muzzle-scale* 0.4)         ;; size of the tank's muzzle flash (1.0 = as big as the tank's)
+(define *blast-bot-blue-muzzle-alpha* 0.4)         ;; strength of the tank's muzzle flash (1.0 = as bright as the tank's)
 (define *blast-bot-blue-bolt-trail* 65536.0)      ;; length of the streak behind the head: 16 m, like ftank's
 (define *blast-bot-blue-glow-len* 3072.0)         ;; barrel glow size (was 8192 / 6144)
 (define *blast-bot-blue-glow-width* 2304.0)
@@ -1904,8 +1932,8 @@
           (blast-bot-wave-charge-update this)
           (set! *blast-wave-charge-start* 0)
           )
-      (if (not wave)
-          (set! *red-2-charge-override* #f)
+      (if (and (not wave) *red-2-charge-override*)
+          (blast-wave-charge-end-fx)
           )
       (when wave (set! purple #t))     ;; keeps the press-to-fire code below off for it
       )

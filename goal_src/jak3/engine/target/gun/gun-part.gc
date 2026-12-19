@@ -3749,21 +3749,6 @@ gun
     )
   )
 
-(defun sparticle-track-gun-joint-player-y ((arg0 sparticle-system) (arg1 sparticle-cpuinfo) (arg2 vector))
-  (-> arg1 key)
-  (let ((v1-1 *target*)
-        (a1-1 36)
-        )
-    (vector<-cspace! (new 'stack-no-clear 'vector) (-> v1-1 node-list data a1-1))
-    )
-  (set! (-> arg2 x) (-> *target* gun fire-point x))
-  (set! (-> arg2 y) (+ 4096.0 (-> *target* control trans y)))
-  (set! (-> arg2 z) (-> *target* gun fire-point z))
-  0
-  (none)
-  )
-
-(define *last-player-pos* (new 'static 'vector))
 ;; ---- BlastBot: where the red 2 charge-up is centred ----
 ;; The red 2 charge-up (group-red-2-charge: 369-371 the converging puffs, 372 the starflash, 373 the ring) is always drawn at Jak's gun fire point.
 ;; While *red-2-charge-override* is #t it is drawn at *red-2-charge-point* instead (the Blast Bot sets both while it charges the Wave Concussor).
@@ -3793,6 +3778,29 @@ gun
   )
 
 
+(defun sparticle-track-gun-joint-player-y ((arg0 sparticle-system) (arg1 sparticle-cpuinfo) (arg2 vector))
+  ;; x/z from the red 2 charge point (Jak's fire point unless the Blast Bot overrides it). y is 1 m above Jak's feet as in the original game,
+  ;; or the charge point's own height while the Blast Bot overrides it (so the sparks come from the glow, not from the floor under the bot).
+  (-> arg1 key)
+  (let ((v1-1 *target*)
+        (a1-1 36)
+        )
+    (vector<-cspace! (new 'stack-no-clear 'vector) (-> v1-1 node-list data a1-1))
+    )
+  (let ((v1-3 (red-2-charge-point)))
+    (set! (-> arg2 x) (-> v1-3 x))
+    (set! (-> arg2 y) (if *red-2-charge-override*
+                          (-> v1-3 y)
+                          (+ 4096.0 (-> *target* control trans y))
+                          )
+          )
+    (set! (-> arg2 z) (-> v1-3 z))
+    )
+  0
+  (none)
+  )
+
+(define *last-player-pos* (new 'static 'vector))
 (defun birth-func-converge ((arg0 sparticle-system) (arg1 sparticle-cpuinfo) (arg2 vector))
   (local-vars (v1-2 uint128) (v1-3 uint128))
   (rlet ((vf1 :class vf)

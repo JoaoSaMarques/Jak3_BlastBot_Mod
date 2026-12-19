@@ -532,6 +532,8 @@
   "blastbot-elevator.o" ;; added - Blast Bot elevator rides: camera sequence, level loads, skip (must be after blastbot-main-mod.o, which it needs for the blast-bot-player type; elevator.o reaches it through define-extern)
   "blastbot-vehicle.o" ;; added - Blast Bot vehicle merge / ride / wall (must be after blastbot-main-mod.o, which it needs for the blast-bot-player type, before blastbot_guns.o)
   "blastbot-tank.o" ;; added - the factory tank model shown while the Blast Bot rides a car (must be after blastbot-main-mod.o and blastbot-vehicle.o)
+  "blastbot-fighter.o" ;; added - the fighter model, for the h-warf and city vehicles (must be after blastbot-main-mod.o and blastbot-vehicle.o)
+  "blastbot-ride-physics.o" ;; added - keeps the ridden car from flipping over (must be after blastbot-main-mod.o and blastbot-vehicle.o)
   "blastbot_guns.o" ;; added - Blast Bot weapons (must be after blastbot-main-mod.o, which it needs for the blast-bot-player type)
   "blastbot-spybot.o" ;; added - Blast Bot's Spybot (must be after blastbot-main-mod.o, which it needs for the blast-bot-player type)
   "orb-placer.o"  ;; added

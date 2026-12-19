@@ -7,6 +7,9 @@
 
 (define-extern *wheel-trail-info* light-trail-composition)
 
+;; blastbot-tank.gc (GAME): thruster flames from the tank's rear while the Blast Bot rides with a tank
+(define-extern blast-tank-thruster-pose (function vector int quaternion process symbol))
+
 ;; DECOMP BEGINS
 
 (deftype wvehicle-wheel-launcher-spec (structure)
@@ -836,7 +839,10 @@
       (set! (-> s5-1 fog-fade) (-> this fog-fade))
       (quaternion-rotate-local-z! (-> s5-1 quat) (-> this root quat) 5461.3335)
       (dotimes (s4-2 2)
-        (vector-matrix*! (-> s5-1 trans) (-> this info particles thruster-local-pos s4-2) (-> s5-1 mat))
+        ;; riding with the Blast Bot's tank: the flame comes from the tank's rear (blastbot-tank.gc), otherwise from the car as usual
+        (if (not (blast-tank-thruster-pose (-> s5-1 trans) s4-2 (-> s5-1 quat) this))
+            (vector-matrix*! (-> s5-1 trans) (-> this info particles thruster-local-pos s4-2) (-> s5-1 mat))
+            )
         (vehicle-draw-thruster (-> this info particle-common) (the-as vehicle-draw-thruster-params (-> s5-1 quat)))
         )
       )
