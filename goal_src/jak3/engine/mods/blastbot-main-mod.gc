@@ -164,6 +164,8 @@
 (define *blast-bot-spy-turret-angle* 0.0)
 (define-extern spybot-toggle (function none))
 (define-extern blast-dax-update (function blast-bot-player none))   ;; blastbot-spybot.gc
+(define-extern blast-fighter-update (function blast-bot-player none))   ;; blastbot-spybot.gc
+(define-extern blast-tank-update (function blast-bot-player none))
 
 
 (defun blast-bot-attacker? ((p process))
@@ -249,6 +251,34 @@
 (define-extern blast-bot-ride? (function symbol))
 (define-extern blast-bot-glider? (function symbol))   ;; blastbot-vehicle.gc: riding an h-glider
 (define-extern blast-bot-merge-vehicle (function object))
+
+;; Riding the h-warf (the ship of the factory-sky-battle mission): a leg pose of its own, like the hang glider has.
+;; Foot targets relative to the bot's origin (x = side, y = height, z = forward); y is measured from the height of the leg's own hip.
+;; Legs 0 and 3 are the front pair, 1 and 2 the back pair.
+;; Front legs: the upper leg goes out at an angle and slightly down, the lower leg bends at the knee and points straight ahead.
+;; Back legs: the upper leg goes straight out to the side at hip height, the lower leg bends at the knee and points straight ahead.
+(define *blast-bot-warf-pose* #t)
+(define *blast-bot-warf-front-x* 12288.0)   ;; 3 m out to each side
+(define *blast-bot-warf-front-y* -4096.0)   ;; 1 m below the hip: slightly down
+(define *blast-bot-warf-front-z* 24576.0)   ;; 6 m ahead
+(define *blast-bot-warf-back-x* 22528.0)    ;; 5.5 m out to each side
+(define *blast-bot-warf-back-y* 0.0)        ;; level with the hip: the back legs do not angle down
+(define *blast-bot-warf-back-z* 8192.0)     ;; 2 m ahead
+(define *blast-bot-warf-bend* 1.0)          ;; 0 = the knees bend up like normal, 1 = they bend sideways (so the lower legs point ahead)
+(define *blast-bot-warf-knee-side* 1.0)     ;; 1 = the knee sticks out to the side and back, -1 = to the inside and front (if they bend the wrong way)
+(define *blast-bot-warf-hide-hp* #t)        ;; #t: the ship's own health bar (hud-factory-damage, middle of the screen) is hidden, the missile / grenade icons stay
+
+(define *blast-bot-sky-battle* #f)   ;; set once the ship's damage hud (hud-factory-damage) was seen: the factory-sky-battle mission is running
+
+(defun blast-bot-warf? ()
+  ;; the bot is merged with an h-warf, or with any ship while the factory-sky-battle mission runs
+  (let ((v (blast-bot-merge-vehicle)))
+    (if (not v)
+        (set! *blast-bot-sky-battle* #f)
+        )
+    (and v (or *blast-bot-sky-battle* (= (-> (rtype-of v) symbol) 'h-warf)))
+    )
+  )
 ;; Hang glider ride: the two FRONT legs (0 and 3) are spread out to the sides like wings. Foot targets are relative to the bot's origin
 ;; (x = side, y = height, z = forward). The back legs keep the normal ride pose.
 (define *blast-bot-glider-arm-x* 28672.0)   ;; 7 m out to each side
@@ -416,6 +446,13 @@
                (if (or (= i 0) (= i 3)) 10240.0 -10240.0)
                1.0)
   out
+  )
+
+;; Height of leg I's hip above the bot's origin (read from the last IK result), used by the warf pose.
+(defun blast-bot-hip-rel-y ((this blast-bot-player) (i int))
+  (let ((cs (-> this node-list data (-> *blast-bot-elbows* i))))
+    (fmax -16384.0 (fmin 16384.0 (- (-> cs parent bone transform trans y) (-> this root trans y))))
+    )
   )
 
 (define-extern blast-bot-ride-leg-callback (function cspace transformq none :behavior process))
@@ -1122,6 +1159,16 @@
         ;; R2 hover: blend every foot toward a pose swept back behind the body. The front pair (0, 3)
         ;; hangs low, the back pair (1, 2) is held higher, so the legs never overlap.
         (when (< 0.001 (-> this hover-blend))
+          (if (and *blast-bot-warf-pose* (blast-bot-warf?))
+              ;; h-warf (factory-sky-battle): front legs down and out then straight ahead, back legs out to the sides then straight ahead
+              (set-vector! hov
+                           (let ((wx (if (or (= i 0) (= i 3)) *blast-bot-warf-front-x* *blast-bot-warf-back-x*)))
+                             (if (< i 2) wx (- wx))
+                             )
+                           (+ (blast-bot-hip-rel-y this i)
+                              (if (or (= i 0) (= i 3)) *blast-bot-warf-front-y* *blast-bot-warf-back-y*))
+                           (if (or (= i 0) (= i 3)) *blast-bot-warf-front-z* *blast-bot-warf-back-z*)
+                           1.0)
           (if (and (blast-bot-glider?) (or (= i 0) (= i 3)))
               ;; hang glider: front legs spread wide like wings
               (set-vector! hov
@@ -1143,12 +1190,12 @@
                            (if (or (= i 0) (= i 3)) -14336.0 -8192.0)
                            (if (or (= i 0) (= i 3)) -10240.0 -20480.0)
                            1.0)
-              ))
+              )))
           (vector-orient-by-quat! hov hov (-> this root quat))
           (vector+! hov hov (-> this root trans))
           (when (blast-bot-ride?)
             (let ((offset 0.0))
-              (when (and *blast-bot-ride-terrain* (not (blast-bot-glider?)) (< 0 (-> *collide-cache* num-tris)))
+              (when (and *blast-bot-ride-terrain* (not (blast-bot-glider?)) (not (and *blast-bot-warf-pose* (blast-bot-warf?))) (< 0 (-> *collide-cache* num-tris)))
                 ;; Sample underneath the outer half of the leg as well as the tip.
                 ;; A rock under the shin must lift the leg even if the foot is clear.
                 ;; These are conservative samples of the body-to-foot span; IK still
@@ -1303,6 +1350,73 @@
                       )
                     )
                   )
+                )
+              )
+            )
+          )
+        )
+      )
+    )
+  ;; h-warf pose: swing the knee round the hip -> foot line, so the leg bends sideways (in the horizontal plane) instead of up:
+  ;; the upper leg then points out to the side and the lower leg straight ahead. Hip and foot stay where the IK put them.
+  (let* ((ik (the-as joint-mod-ik (-> arg0 param1)))
+         (this (the-as blast-bot-player (-> ik process))))
+    (when (and *blast-bot-warf-pose* (< 0.001 *blast-bot-warf-bend*) (blast-bot-ride?)
+               (< 0.001 (-> this hover-blend)) (blast-bot-warf?))
+      (let ((limb -1))
+        (dotimes (i 4)
+          (when (= ik (-> this joint-ik i))
+            (set! limb i)
+            )
+          )
+        (when (>= limb 0)
+          (let* ((hip (-> arg0 parent bone transform))
+                 (knee (-> arg0 bone transform))
+                 (pivot (new 'stack-no-clear 'vector))
+                 (kpos (new 'stack-no-clear 'vector))
+                 (tip (new 'stack-no-clear 'vector))
+                 (axis (new 'stack-no-clear 'vector))
+                 (d (new 'stack-no-clear 'vector))
+                 (want (new 'stack-no-clear 'vector))
+                 (e2 (new 'stack-no-clear 'vector))
+                 (side (new 'stack-no-clear 'vector))
+                 (angles (new 'stack-no-clear 'vector))
+                 (rot (new 'stack-no-clear 'quaternion)))
+            (matrix->trans hip pivot)
+            (matrix->trans knee kpos)
+            (vector-copy! tip kpos)
+            (vector+*! tip tip (-> knee uvec) (-> ik hand-dist))
+            (vector-! axis tip pivot)
+            (when (< 1.0 (vector-length axis))
+              (vector-normalize! axis 1.0)
+              ;; how far the knee sticks out from the hip -> foot line
+              (vector-! d kpos pivot)
+              (vector+*! d d axis (- (vector-dot d axis)))
+              ;; wanted: horizontal, perpendicular to the line, on the outside of the leg
+              (set-vector! want (- (-> axis z)) 0.0 (-> axis x) 1.0)
+              (when (and (< 1.0 (vector-length d)) (< 0.01 (vector-length want)))
+                (vector-normalize! d 1.0)
+                (vector-normalize! want 1.0)
+                (set-vector! side 1.0 0.0 0.0 1.0)
+                (vector-orient-by-quat! side side (-> this root quat))
+                (when (< (* (vector-dot want side) (if (< limb 2) 1.0 -1.0) *blast-bot-warf-knee-side*) 0.0)
+                  (vector-float*! want want -1.0)
+                  )
+                (vector-cross! e2 axis want)
+                ;; where d sits, as an angle around the line, measured from the wanted direction
+                (set-vector! angles (vector-dot d e2) 0.0 (vector-dot d want) 1.0)
+                (quaternion-vector-angle! rot axis
+                                          (* (- (vector-y-angle angles)) *blast-bot-warf-bend* (-> this hover-blend)))
+                (vector-orient-by-quat! (-> hip rvec) (-> hip rvec) rot)
+                (vector-orient-by-quat! (-> hip uvec) (-> hip uvec) rot)
+                (vector-orient-by-quat! (-> hip fvec) (-> hip fvec) rot)
+                (vector-orient-by-quat! (-> knee rvec) (-> knee rvec) rot)
+                (vector-orient-by-quat! (-> knee uvec) (-> knee uvec) rot)
+                (vector-orient-by-quat! (-> knee fvec) (-> knee fvec) rot)
+                (vector-! kpos kpos pivot)
+                (vector-orient-by-quat! kpos kpos rot)
+                (vector+! (-> knee trans) pivot kpos)
+                (vector-copy! (-> hip trans) pivot)
                 )
               )
             )
@@ -2919,6 +3033,28 @@
 
 (define *blast-bot-last-addr* 0)
 
+(define-extern blast-bot-string-has? (function string string int symbol))   ;; defined further down
+
+;; The ship's own health bar (hud-factory-damage, factory-hud.gc) sits in the middle of the screen, on top of the bot's. It is told to hide and die,
+;; the same message the mission manager sends it at the end. The missile / grenade icons are other huds and stay.
+(defun blast-bot-hide-ship-health ()
+  (let ((v1-3 (-> *hud-engine* alive-list next0)))
+    *hud-engine*
+    (let ((s5-0 (-> v1-3 next0)))
+      (while (!= v1-3 (-> *hud-engine* alive-list-end))
+        (when (= 'hud-factory-damage (-> (the-as connection v1-3) param2))
+          (set! *blast-bot-sky-battle* #t)
+          (send-event (the-as process-tree (-> (the-as connection v1-3) param1)) 'hide-and-die)
+          )
+        (set! v1-3 s5-0)
+        *hud-engine*
+        (set! s5-0 (-> s5-0 next0))
+        )
+      )
+    )
+  0
+  )
+
 (define-extern blast-bot-vehicle-mission? (function symbol))
 (define *blast-bot-ally-hud-in-missions* #f)   ;; #f: no ally hud (blastbot-allyhud.gc) while a race / vehicle mission runs
 
@@ -2936,6 +3072,9 @@
   (set! *blast-bot-hud-fuel* (-> this jump-fuel))
   (set! *blast-bot-hud-fuel-show* (or (!= (-> this jump-mode) 0) (< (-> this jump-fuel) 0.999)))
   (set! *blast-bot-hud-flash* (-> this hit-flash))
+  (if *blast-bot-warf-hide-hp*
+      (blast-bot-hide-ship-health)
+      )
   ;; shield bar: strength left while the shield exists, recharge progress while it is broken
   (cond
     ((nonzero? (-> this shield-broken-until))
@@ -4118,6 +4257,8 @@
   ;; elevator ride bookkeeping (put the bot back on the jumped platform, camera debug / snap): blastbot-elevator.gc
   (blast-bot-elevator-update this)
   (blast-dax-update this)   ;; Daxter segment: park the bot, spydroid skin on Daxter (blastbot-spybot.gc)
+  (blast-fighter-update this)   ;; flight mode (h-warf): the fighter model under the bot (blastbot-spybot.gc)
+  (blast-tank-update this)      ;; ride mode: the tank model under the bot (blastbot-tank.gc)
   (when *target*
     ;; The elevator does not teleport Jak itself: it only reads Jak's `teleporting` focus status (teleport-check in elevator.gc)
     ;; and jumps to the path point nearest to him. So that flag is the exact moment the game moves Jak somewhere else.

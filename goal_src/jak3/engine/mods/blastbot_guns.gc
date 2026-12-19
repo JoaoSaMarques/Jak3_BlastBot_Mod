@@ -463,7 +463,27 @@
 (define *blast-wave-charge-time* 1.2)       ;; seconds of holding R1 for a full ring
 (define *blast-wave-min-fraction* 0.5)      ;; a tap throws this share of the full ring (half)
 (define *blast-wave-charge-start* (the-as time-frame 0))   ;; 0 = not charging
-(define *blast-wave-charge-fx* #t)          ;; the Peace Maker's glowing ball grows at the muzzle while charging; #f = no visual
+(define *blast-wave-charge-fx* #t)          ;; Jak's red 2 charge-up glow grows at the bot's body while R1 is held (2x his size); #f = no visual
+(define *blast-wave-charge-height* -8192.0)  ;; glow height relative to the turret bone (= the main body's centre); + up, - down
+(defun blast-wave-charge-place ((this blast-bot-player) (f float))
+  ;; Every frame while R1 is held and charging: Jak's own red 2 charge-up (group-red-2-charge: the converging puffs 369-371, the starflash 372
+  ;; and the ring 373), grown with the charge (f = 0..1) to 2x the sizes his gun uses.
+  ;; Those particles always drew themselves at Jak's gun fire point (parked in grab-ride, so they never followed the bot). gun-part.gc now lets
+  ;; them be centred on *red-2-charge-point* while *red-2-charge-override* is #t: set here to the bot's main body, cleared when the charge ends.
+  (let ((m (matrix-copy! (new 'stack-no-clear 'matrix) (-> this node-list data 6 bone transform))))
+    (matrix->trans m *red-2-charge-point*)
+    )
+  (+! (-> *red-2-charge-point* y) *blast-wave-charge-height*)
+  (set! *red-2-charge-override* #t)
+  (set! (-> *part-id-table* 372 init-specs 2 initial-valuef) (lerp 6553.6 16384.0 f))
+  (set! (-> *part-id-table* 373 init-specs 2 initial-valuef) (lerp 16384.0 28672.0 f))
+  (launch-particles (-> *part-id-table* 369) *red-2-charge-point*)
+  (launch-particles (-> *part-id-table* 370) *red-2-charge-point*)
+  (launch-particles (-> *part-id-table* 371) *red-2-charge-point*)
+  (launch-particles (-> *part-id-table* 372) *red-2-charge-point*)
+  (launch-particles (-> *part-id-table* 373) *red-2-charge-point*)
+  (none)
+  )
 
 (defun blast-bot-fire-concussor-n ((this blast-bot-player) (n int))
   ;; Launch n grenades per ring outside the bot's body/shield, then throw them radially outward.
@@ -525,17 +545,12 @@
             )
           )
          (*blast-wave-charge-fx*
-           (let* ((m (matrix-copy! (new 'stack-no-clear 'matrix) (-> this node-list data 6 bone transform)))
-                  (pos (matrix->trans m (new 'stack-no-clear 'vector)))
-                  (dir (vector-normalize-copy! (new 'stack-no-clear 'vector) (-> m fvec) 1.0))
-                  )
-             (vector+*! pos pos dir 8192.0)
-             (blast-bomb-charge-ball pos dir f)
-             )
+           (blast-wave-charge-place this f)
            )
          )
        )
       ((!= *blast-wave-charge-start* 0)
+       (set! *red-2-charge-override* #f)
        (set! *blast-wave-charge-start* 0)
        (set! (-> this next-shot) (+ (current-time) (seconds 0.2)))
        (when (blast-bot-heat-try-use 1.0)
@@ -1079,6 +1094,173 @@
   (none)
   )
 
+;; ---- Vulcan Fury: held for more than *blast-bot-blue-charge-time* seconds ----
+;; While blue (Vulcan Fury) is held past the charge time, a blue glow sits at the barrel, and every shot fired from then on is a
+;; gun-blue-shot-charged: the normal blue shot (same damage, same collision) drawn with the robotank's own shot particles
+;; (ftank-projectile.gc, added to GAME in game.gd): the same 16 m beam, glow particles, flare and hit burst (the glow particles and flare
+;; wait until the bolt is *blast-bot-blue-bolt-fx-start* from the barrel; the tank's muzzle flash is shrunk and dimmed by
+;; *blast-bot-blue-muzzle-scale* / *blast-bot-blue-muzzle-alpha*).
+;; The normal blue shot is an instant hit-scan beam (1 frame), so there would be no bolt to see. The charged one flies at
+;; *blast-bot-blue-bolt-speed* (819200.0 = 200 m/s, what ftank's shot and the yellow shot use) for up to a second instead.
+(define-extern *blast-bot-hold-start* time-frame)
+(define *blast-bot-blue-charge-time* 2.0)         ;; seconds of holding before the glow + new look
+(define *blast-bot-blue-bolt-speed* 819200.0)     ;; charged bolt speed (units per second)
+(define *blast-bot-blue-bolt-fx-start* 24576.0)   ;; the bolt's glow particles + flare only start this far (6 m) from the barrel, so they don't white out the screen at the muzzle
+(define *blast-bot-blue-muzzle-scale* 0.6)         ;; size of the tank's muzzle flash (1.0 = as big as the tank's)
+(define *blast-bot-blue-muzzle-alpha* 0.6)         ;; strength of the tank's muzzle flash (1.0 = as bright as the tank's)
+(define *blast-bot-blue-bolt-trail* 65536.0)      ;; length of the streak behind the head: 16 m, like ftank's
+(define *blast-bot-blue-glow-len* 3072.0)         ;; barrel glow size (was 8192 / 6144)
+(define *blast-bot-blue-glow-width* 2304.0)
+(define *blast-bot-blue-glow-alpha* 40.0)         ;; barrel glow strength (was 110); core is 3x this
+(define *blast-bot-blue-gtail* (new 'global 'vector))
+(define *blast-bot-blue-gvec* (new 'global 'vector))
+
+(defun blast-bot-blue-charged? ()
+  (and (!= *blast-bot-hold-start* 0)
+       (>= (- (current-time) *blast-bot-hold-start*) (the int (* 300.0 *blast-bot-blue-charge-time*)))
+       )
+  )
+
+(defun blast-bot-blue-glow ((this blast-bot-player))
+  ;; the blue glow at the barrel, drawn every frame while the charge is on
+  (let* ((m (matrix-copy! (new 'stack-no-clear 'matrix) (-> this node-list data 6 bone transform)))
+         (pos (matrix->trans m (new 'stack-no-clear 'vector)))
+         (dir (vector-normalize-copy! (new 'stack-no-clear 'vector) (-> m fvec) 1.0))
+         (tail *blast-bot-blue-gtail*)
+         (vec *blast-bot-blue-gvec*)
+         (sc (rand-vu-float-range 0.9 1.1))
+         )
+    (vector+*! pos pos dir 8192.0)
+    (vector+float*! tail pos dir (- (* sc *blast-bot-blue-glow-len*)))
+    (vector-float*! vec dir (* sc *blast-bot-blue-glow-len*))
+    (blast-arc-style 20.0 90.0 255.0 (* sc *blast-bot-blue-glow-width*) *blast-bot-blue-glow-alpha* (* sc *blast-bot-blue-glow-len*))
+    (draw-beam (-> *part-id-table* 5204) tail vec #t)
+    (blast-arc-style 200.0 225.0 255.0 (* 0.4 (* sc *blast-bot-blue-glow-width*)) (* 3.0 *blast-bot-blue-glow-alpha*) (* sc *blast-bot-blue-glow-len*))
+    (draw-beam (-> *part-id-table* 5204) tail vec #t)
+    (blast-arc-style-restore)
+    )
+  (none)
+  )
+
+(deftype gun-blue-shot-charged (gun-blue-shot)
+  ()
+  )
+
+(defmethod init-proj-settings! ((this gun-blue-shot-charged))
+  ;; everything of the normal blue shot, then a visible flight speed and a 1 s life instead of the 1-frame hit-scan
+  (call-parent-method this)
+  (vector-normalize-copy! (-> this root transv) (-> this init-dir) *blast-bot-blue-bolt-speed*)
+  (set! (-> this max-speed) *blast-bot-blue-bolt-speed*)
+  (set! (-> this timeout) (seconds 1))
+  0
+  (none)
+  )
+
+(defmethod projectile-method-24 ((this gun-blue-shot-charged))
+  ;; muzzle flash: ftank-shot's (beam sprite 2870 + starflash 2871) at the barrel, scaled / dimmed by the two muzzle knobs for this one draw
+  (let ((b-sx (-> *part-id-table* 2870 init-specs 3 initial-valuef))
+        (b-sy (-> *part-id-table* 2870 init-specs 4 initial-valuef))
+        (b-a (-> *part-id-table* 2870 init-specs 8 initial-valuef))
+        (f-sx (-> *part-id-table* 2871 init-specs 2 initial-valuef))
+        (f-sr (-> *part-id-table* 2871 init-specs 2 random-rangef))
+        (f-a (-> *part-id-table* 2871 init-specs 8 initial-valuef))
+        )
+    (set! (-> *part-id-table* 2870 init-specs 3 initial-valuef) (* b-sx *blast-bot-blue-muzzle-scale*))
+    (set! (-> *part-id-table* 2870 init-specs 4 initial-valuef) (* b-sy *blast-bot-blue-muzzle-scale*))
+    (set! (-> *part-id-table* 2870 init-specs 8 initial-valuef) (* b-a *blast-bot-blue-muzzle-alpha*))
+    (set! (-> *part-id-table* 2871 init-specs 2 initial-valuef) (* f-sx *blast-bot-blue-muzzle-scale*))
+    (set! (-> *part-id-table* 2871 init-specs 2 random-rangef) (* f-sr *blast-bot-blue-muzzle-scale*))
+    (set! (-> *part-id-table* 2871 init-specs 8 initial-valuef) (* f-a *blast-bot-blue-muzzle-alpha*))
+    (draw-beam (-> *part-id-table* 2870) (-> this init-pos) (-> this init-dir) #f)
+    (let* ((a0-3 (vector-normalize-copy! (new 'stack-no-clear 'vector) (-> this init-dir) 2048.0))
+           (v1-2 (vector+! (new 'stack-no-clear 'vector) (-> this init-pos) a0-3))
+           )
+      (vector-copy! (-> *launch-matrix* trans) v1-2)
+      (sp-launch-particles-var
+        *sp-particle-system-2d*
+        (-> *part-id-table* 2871)
+        *launch-matrix*
+        (the-as sparticle-launch-state #f)
+        (the-as sparticle-launch-control #f)
+        1.0
+        )
+      )
+    (set! (-> *part-id-table* 2870 init-specs 3 initial-valuef) b-sx)
+    (set! (-> *part-id-table* 2870 init-specs 4 initial-valuef) b-sy)
+    (set! (-> *part-id-table* 2870 init-specs 8 initial-valuef) b-a)
+    (set! (-> *part-id-table* 2871 init-specs 2 initial-valuef) f-sx)
+    (set! (-> *part-id-table* 2871 init-specs 2 random-rangef) f-sr)
+    (set! (-> *part-id-table* 2871 init-specs 8 initial-valuef) f-a)
+    )
+  0
+  (none)
+  )
+
+(defmethod projectile-method-25 ((this gun-blue-shot-charged))
+  ;; every frame in flight: ftank-shot's own drawing (beam + glow particles + flare), tail kept to at most 16 m behind the head
+  (let* ((gp-0 (-> this root trans))
+         (dir (vector-normalize-copy! (new 'stack-no-clear 'vector) (-> this init-dir) 1.0))
+         (dist (vector-vector-distance gp-0 (-> this init-pos)))
+         (len (fmin *blast-bot-blue-bolt-trail* dist))
+         (far (< *blast-bot-blue-bolt-fx-start* dist))
+         (a1-0 (vector+float*! (new 'stack-no-clear 'vector) gp-0 dir (- len)))
+         (s5-1 (vector-! (new 'stack-no-clear 'vector) gp-0 a1-0))
+         (f30-0 (vector-length s5-1))
+         )
+    (when (< 1.0 f30-0)
+      (let ((s4-1 (vector+*! (new 'stack-no-clear 'vector) a1-0 s5-1 0.8)))
+        (let ((f28-0 (-> *part-id-table* 2866 init-specs 4 initial-valuef)))
+          (set! (-> *part-id-table* 2866 init-specs 4 initial-valuef) (vector-length s5-1))
+          (draw-beam (-> *part-id-table* 2866) a1-0 s5-1 #f)
+          (set! (-> *part-id-table* 2866 init-specs 4 initial-valuef) f28-0)
+          )
+        (vector-normalize! s5-1 1.0)
+        (when far
+          (launch-particles (-> *part-id-table* 2867) s4-1)
+          (launch-particles (-> *part-id-table* 2868) s4-1)
+          )
+        )
+      (let ((s4-2 (new 'stack-no-clear 'matrix))
+            (f28-1 (/ f30-0 (meters 16)))
+            (f30-1 (-> *part-id-table* 2869 init-specs 3 initial-valuef))
+            )
+        (forward-up->inv-matrix s4-2 s5-1 *up-vector*)
+        (vector-copy! (-> s4-2 trans) gp-0)
+        (set! (-> *part-id-table* 2869 init-specs 3 initial-valuef) (* f28-1 f30-1))
+        (if far
+            (launch-particles (-> *part-id-table* 2869) s4-2 :origin-is-matrix #t)
+            )
+        (set! (-> *part-id-table* 2869 init-specs 3 initial-valuef) f30-1)
+        )
+      )
+    )
+  0
+  (none)
+  )
+
+(defmethod projectile-method-26 ((this gun-blue-shot-charged))
+  ;; impact: ftank-shot's hit burst (no long hit-scan beam like the normal blue shot draws here)
+  (let ((s4-1 (vector-! (new 'stack-no-clear 'vector) (-> this root trans) (-> this init-pos)))
+        (s3-0 (vector-normalize! (vector-! (new 'stack-no-clear 'vector) (-> this init-pos) (-> this root trans)) 2048.0))
+        (gp-0 (new 'stack-no-clear 'matrix))
+        )
+    (forward-up->inv-matrix gp-0 s4-1 *up-vector*)
+    (vector+! (-> gp-0 trans) (-> this root trans) s3-0)
+    (if (logtest? (-> group-ftank-shot-hit flags) (sp-group-flag sp13))
+        (part-tracker-spawn part-tracker-subsampler :to *entity-pool* :group group-ftank-shot-hit :mat-joint gp-0)
+        (part-tracker-spawn part-tracker :to *entity-pool* :group group-ftank-shot-hit :mat-joint gp-0)
+        )
+    )
+  0
+  (none)
+  )
+
+(defmethod projectile-method-27 ((this gun-blue-shot-charged))
+  ;; no hit-scan beam when the bolt times out either
+  0
+  (none)
+  )
+
 (defun blast-bot-fire-blue ((this blast-bot-player))
   (let* ((muzzle-matrix (matrix-copy! (new 'stack-no-clear 'matrix)
                                      (-> this node-list data 6 bone transform)))
@@ -1096,7 +1278,10 @@
       )
     (let ((params (blast-bot-projectile-params this start (new 'stack-no-clear 'projectile-init-by-other-params))))
       (vector-copy! (-> params vel) spread)
-      (spawn-projectile gun-blue-shot params this *default-dead-pool*)
+      (if (blast-bot-blue-charged?)
+          (spawn-projectile gun-blue-shot-charged params this *default-dead-pool*)
+          (spawn-projectile gun-blue-shot params this *default-dead-pool*)
+          )
       )
     )
   (none)
@@ -1706,6 +1891,9 @@
        )
       )
     (set! blue (and blue (cpad-hold? 0 r1)))
+    (if (and blue (blast-bot-blue-charged?) (or *blast-bot-unlimited-ammo* (not *blast-bot-overheated*)))
+        (blast-bot-blue-glow this)
+        )
     (if purple
         (blast-bot-purple-charge-update this)
         (set! *blast-bomb-charge-start* 0)
@@ -1715,6 +1903,9 @@
       (if wave
           (blast-bot-wave-charge-update this)
           (set! *blast-wave-charge-start* 0)
+          )
+      (if (not wave)
+          (set! *red-2-charge-override* #f)
           )
       (when wave (set! purple #t))     ;; keeps the press-to-fire code below off for it
       )

@@ -34,6 +34,8 @@
 (define *fac-fighter-fired* (the-as time-frame 0))
 
 (define *fac-wave* 0)
+;; how many fighters may be alive at once (50 in the stock game)
+(define *fac-fighter-max* 250)
 
 (define *fac-shotsleft* 0)
 
@@ -300,8 +302,8 @@
             )
         )
       (when (and *target*
-                 (< (-> self nfighters-spawned) (the-as uint 50))
-                 (< (-> self nfighters-total) (the-as uint 50))
+                 (< (-> self nfighters-spawned) (the-as uint *fac-fighter-max*))
+                 (< (-> self nfighters-total) (the-as uint *fac-fighter-max*))
                  (focus-test? *target* pilot)
                  (> (-> self tpath npath) 0)
                  (time-elapsed? (-> self fighter-spawned) (seconds 0.2))

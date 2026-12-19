@@ -3726,7 +3726,7 @@ gun
     (:timer (seconds 0.167))
     (:flags (glow))
     (:userdata 409.6)
-    (:func 'sparticle-track-gun-joint)
+    (:func 'sparticle-track-red-2-charge-point)
     )
   )
 
@@ -3745,7 +3745,7 @@ gun
     (:timer (seconds 0.017))
     (:flags (glow))
     (:userdata 4096.0)
-    (:func 'sparticle-track-gun-joint)
+    (:func 'sparticle-track-red-2-charge-point)
     )
   )
 
@@ -3764,6 +3764,34 @@ gun
   )
 
 (define *last-player-pos* (new 'static 'vector))
+;; ---- BlastBot: where the red 2 charge-up is centred ----
+;; The red 2 charge-up (group-red-2-charge: 369-371 the converging puffs, 372 the starflash, 373 the ring) is always drawn at Jak's gun fire point.
+;; While *red-2-charge-override* is #t it is drawn at *red-2-charge-point* instead (the Blast Bot sets both while it charges the Wave Concussor).
+;; With the override at #f nothing changes: it is Jak's gun fire point, as in the original game.
+(define *red-2-charge-override* #f)
+(define *red-2-charge-point* (new 'global 'vector))
+
+(defun red-2-charge-point ()
+  (if *red-2-charge-override*
+      *red-2-charge-point*
+      (-> *target* gun fire-point)
+      )
+  )
+
+(defun sparticle-track-red-2-charge-point ((arg0 sparticle-system) (arg1 sparticle-cpuinfo) (arg2 vector))
+  ;; same as sparticle-track-gun-joint, but through red-2-charge-point
+  (-> arg1 key)
+  (when *target*
+    (let ((v1-0 (red-2-charge-point)))
+      (set! (-> arg2 x) (-> v1-0 x))
+      (set! (-> arg2 y) (-> v1-0 y))
+      (set! (-> arg2 z) (-> v1-0 z))
+      )
+    )
+  0
+  (none)
+  )
+
 
 (defun birth-func-converge ((arg0 sparticle-system) (arg1 sparticle-cpuinfo) (arg2 vector))
   (local-vars (v1-2 uint128) (v1-3 uint128))
@@ -3774,7 +3802,7 @@ gun
           (s5-0 (new 'stack-no-clear 'vector))
           (s4-0 (new 'stack 'vector4w))
           )
-      (vector-copy! s3-0 (-> *target* gun fire-point))
+      (vector-copy! s3-0 (red-2-charge-point))
       (set! (-> s5-0 x) (- (-> arg2 x) (-> s3-0 x)))
       (set! (-> s5-0 y) (- (-> arg2 y) (-> s3-0 y)))
       (set! (-> s5-0 z) (- (-> arg2 z) (-> s3-0 z)))
@@ -3823,7 +3851,7 @@ gun
              )
         (vector-normalize! s4-0 (lerp 10240.0 0.0 f0-5))
         )
-      (vector-copy! s5-0 (-> *target* gun fire-point))
+      (vector-copy! s5-0 (red-2-charge-point))
       (set! (-> arg2 x) (+ (-> s4-0 x) (-> s5-0 x)))
       (set! (-> arg2 y) (+ (-> s4-0 y) (-> s5-0 y)))
       (set! (-> arg2 z) (+ (-> s4-0 z) (-> s5-0 z)))

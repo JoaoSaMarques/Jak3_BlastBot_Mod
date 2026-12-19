@@ -12,6 +12,9 @@
    )
   )
 
+;; the shots (R1 guns and the L1 missiles) start this much higher (negative = lower) than in the stock game; 4096 = 1 m
+(define *warf-shot-dy* -2048.0)
+
 (define-extern factory-shotsleft (function int none))
 
 ;; DECOMP BEGINS
@@ -604,7 +607,7 @@
           (s2-0 (new 'stack-no-clear 'vector))
           (s5-1 (new 'stack-no-clear 'projectile-init-by-other-params))
           )
-      (set-vector! s2-0 0.0 7372.8 10649.6 1.0)
+      (set-vector! s2-0 0.0 (+ 7372.8 *warf-shot-dy*) 10649.6 1.0)
       (vector-matrix*! s4-0 s2-0 s3-0)
       (sound-play "hellcat-fire")
       (set! (-> s5-1 ent) (-> this entity))
@@ -683,7 +686,7 @@
             (s3-1 (new 'stack-no-clear 'vector))
             (s5-2 (new 'stack-no-clear 'projectile-init-by-other-params))
             )
-        (set-vector! s3-1 0.0 7372.8 18841.6 1.0)
+        (set-vector! s3-1 0.0 (+ 7372.8 *warf-shot-dy*) 18841.6 1.0)
         (vector-matrix*! s2-1 s3-1 s4-3)
         (set! (-> s5-2 ent) (-> this entity))
         (set! (-> s5-2 charge) 1.0)

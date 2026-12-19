@@ -1275,3 +1275,110 @@
   0
   )
 
+;;;;;;;;;;;;;;;;;;;;;;;;;;
+;; Flight mode (the h-warf of factory-sky-battle): the factory fighter's model under the bot
+;;;;;;;;;;;;;;;;;;;;;;;;;;
+;; The art group kg-fighter has to be in the GAME dgo (game.gd: "kg-fighter-ag.go"). The model follows the bot's position and
+;; orientation while it rides the ship (blast-bot-warf?) and goes away when the ride ends. It has no collision.
+
+(defskelgroup skel-blast-fighter kg-fighter kg-fighter-lod0-jg kg-fighter-idle-ja
+              ((kg-fighter-lod0-mg (meters 20)) (kg-fighter-lod1-mg (meters 40)) (kg-fighter-lod2-mg (meters 999999)))
+              :bounds (static-spherem 0 0 0 4)
+              :texture-level 10
+              )
+
+(define *blast-fighter-on* #t)
+(define *blast-fighter-scale* 1.5)      ;; size of the model
+(define *blast-fighter-dx* 0.0)         ;; offset from the bot, in the bot's own directions: side, up, forward (4096 = 1 m)
+(define *blast-fighter-dy* 6144.0)
+(define *blast-fighter-dz* 0.0)
+
+(deftype blast-fighter-skin (process-drawable)
+  ()
+  (:state-methods
+    active
+    )
+  )
+
+(defun blast-fighter-find ((this blast-bot-player))
+  ;; the first blast-fighter-skin among the bot's children, or #f
+  (let ((p (-> this child))
+        (found (the-as process #f))
+        )
+    (while (and p (not found))
+      (if (type? (-> p 0) blast-fighter-skin)
+          (set! found (the-as process (-> p 0)))
+          )
+      (set! p (-> p 0 brother))
+      )
+    found
+    )
+  )
+
+(defbehavior blast-fighter-skin-update blast-fighter-skin ()
+  (let ((bot (blast-bot-find)))
+    (cond
+      ((or (not bot) (not (blast-bot-warf?)) (not *blast-fighter-on*))
+       ;; the flight is over (or the bot is gone): the model goes. Nothing runs after this.
+       (deactivate self)
+       )
+      (else
+        (let ((off (new 'stack-no-clear 'vector))
+              (sc *blast-fighter-scale*)
+              )
+          (set-vector! off *blast-fighter-dx* *blast-fighter-dy* *blast-fighter-dz* 1.0)
+          (quaternion-copy! (-> self root quat) (-> (the-as blast-bot-player bot) root quat))
+          (vector-orient-by-quat! off off (-> self root quat))
+          (vector+! (-> self root trans) (-> (the-as blast-bot-player bot) root trans) off)
+          (set-vector! (-> self root scale) sc sc sc 1.0)
+          )
+        (ja :num! (loop!))
+        )
+      )
+    )
+  0
+  )
+
+(defstate active (blast-fighter-skin)
+  :virtual #t
+  :trans (behavior ()
+    (blast-fighter-skin-update)
+    0
+    )
+  :code sleep-code
+  :post ja-post   ;; plain trsqv root: transform-post would call update-transforms on it, which only collide-shapes have
+  )
+
+(defbehavior blast-fighter-skin-init-by-other blast-fighter-skin ()
+  (set! (-> self root) (new 'process 'trsqv))
+  (let ((bot (blast-bot-find)))
+    (if bot
+        (vector-copy! (-> self root trans) (-> (the-as blast-bot-player bot) root trans))
+        )
+    )
+  (quaternion-identity! (-> self root quat))
+  (set-vector! (-> self root scale) *blast-fighter-scale* *blast-fighter-scale* *blast-fighter-scale* 1.0)
+  (initialize-skeleton self skel-blast-fighter (the-as pair 0))
+  (ja-channel-set! 1)
+  (ja :group! kg-fighter-idle-ja :num! min)
+  (format 0 "Blast Bot: fighter model spawned~%")
+  (go-virtual active)
+  )
+
+(defun blast-fighter-update ((this blast-bot-player))
+  ;; Called every frame from blast-bot-regrab: while the bot rides the ship the fighter model is there.
+  (when (and *blast-fighter-on* (blast-bot-warf?) (not (blast-fighter-find this)))
+    (if (art-group-get-by-name *level* "kg-fighter" (the-as (pointer level) #f))
+        (process-spawn blast-fighter-skin
+                       :init blast-fighter-skin-init-by-other
+                       :name "blast-fighter-skin"
+                       :to this
+                       )
+        (when (zero? (logand (current-time) 511))
+          (format 0 "Blast Bot: the fighter art (kg-fighter) is not loaded: add kg-fighter-ag.go to game.gd~%")
+          )
+        )
+    )
+  (none)
+  )
+

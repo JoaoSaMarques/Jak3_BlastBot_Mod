@@ -342,6 +342,7 @@
   "gun-yellow-shot.o"
   "gun-red-shot.o"
   "gun-dark-shot.o"
+  "ftank-projectile.o" ;; added - the factory robotank shot (normally only in LFACTORY): its particles are the look of the Blast Bot's charged blue shot (needs projectile.o, before blastbot_guns.o)
   "gun-states.o"
   "board-util.o"
   "target-board.o"
@@ -530,6 +531,7 @@
   "blastbot-colorwheel.o" ;; added - Blast Bot colour wheel picker (must be after blastbot-colors.o, blastbot-main-mod.o and blastbot-allyhud.o)
   "blastbot-elevator.o" ;; added - Blast Bot elevator rides: camera sequence, level loads, skip (must be after blastbot-main-mod.o, which it needs for the blast-bot-player type; elevator.o reaches it through define-extern)
   "blastbot-vehicle.o" ;; added - Blast Bot vehicle merge / ride / wall (must be after blastbot-main-mod.o, which it needs for the blast-bot-player type, before blastbot_guns.o)
+  "blastbot-tank.o" ;; added - the factory tank model shown while the Blast Bot rides a car (must be after blastbot-main-mod.o and blastbot-vehicle.o)
   "blastbot_guns.o" ;; added - Blast Bot weapons (must be after blastbot-main-mod.o, which it needs for the blast-bot-player type)
   "blastbot-spybot.o" ;; added - Blast Bot's Spybot (must be after blastbot-main-mod.o, which it needs for the blast-bot-player type)
   "orb-placer.o"  ;; added
@@ -563,4 +565,8 @@
     "shield-sphere-ag.go"
     "shield-sphere-distort-ag.go"
     "shield-sphere-explode-ag.go"
+    "kg-fighter-ag.go" ;; added - the factory fighter art (normally only in the factory levels): the Blast Bot's flight model
+    "tpage-1319.go" ;; added - factory object texture page (FACB.DGO): the robotank textures
+    "fac-robotank-ag.go" ;; added - the factory robotank body (normally only in LFACTORY): the Blast Bot's ride-mode model
+    "fac-robotank-top-ag.go" ;; added - the factory robotank turret (normally only in LFACTORY)
  ))

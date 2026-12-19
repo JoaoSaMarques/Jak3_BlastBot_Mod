@@ -1,0 +1,176 @@
+;;-*-Lisp-*-
+(in-package goal)
+
+;; name: blastbot-tank.gc
+;; name in dgo: blastbot-tank
+;; dgos: GAME
+
+;; The factory robotank (body + turret) is shown while the bot rides a car (vehicle / ride mode).
+;; Same pattern as the fighter model in blastbot-spybot.gc. Compiled AFTER blastbot-main-mod.o and blastbot-vehicle.o.
+;; The art groups fac-robotank and fac-robotank-top have to be in the GAME dgo (game.gd: "fac-robotank-ag.go",
+;; "fac-robotank-top-ag.go"). The model has no collision.
+;; All values are read every frame, so they can be changed live from the REPL, e.g. (set! *blast-tank-scale* 2.0)
+
+(define-extern blast-bot-ride? (function symbol))
+
+(defskelgroup skel-blast-tank fac-robotank fac-robotank-lod0-jg fac-robotank-idle-ja
+              ((fac-robotank-lod0-mg (meters 20)) (fac-robotank-lod1-mg (meters 999999)))
+              :bounds (static-spherem 0 0 0 9)
+              :origin-joint-index 3
+              :texture-level 10
+              )
+
+(defskelgroup skel-blast-tank-top fac-robotank-top fac-robotank-top-lod0-jg fac-robotank-top-idle-ja
+              ((fac-robotank-top-lod0-mg (meters 20)) (fac-robotank-top-lod1-mg (meters 999999)))
+              :bounds (static-spherem 0 0 0 4)
+              :origin-joint-index 3
+              :texture-level 10
+              )
+
+(define *blast-tank-enabled* #t)
+(define *blast-tank-scale* 1.0)         ;; size of the model (everything below multiplies with this)
+(define *blast-tank-width* 0.5)         ;; extra stretch, side to side
+(define *blast-tank-height* 0.5)        ;; extra stretch, up / down
+(define *blast-tank-length* 0.8)        ;; extra stretch, front to back
+(define *blast-tank-dx* 0.0)            ;; offset from the bot, in the bot's own directions: side, up, forward (4096 = 1 m)
+(define *blast-tank-dy* 4096.0)         ;; (-4608 = down to the ground, the middle of the ride pose foot heights)
+(define *blast-tank-dz* 4096.0)
+(define *blast-tank-yaw* 0.0)           ;; turn the whole tank, degrees (180 if it drives backwards)
+(define *blast-tank-turret-dx* 0.0)     ;; turret position on the body, in model units (they scale with the tank)
+(define *blast-tank-turret-dy* 12541.952)
+(define *blast-tank-turret-dz* -6778.88)
+(define *blast-tank-turret-yaw* 0.0)    ;; turn the turret on the body, degrees
+(define *blast-tank-lead* 0.0)          ;; frames the tank is pushed ahead of the bot along its own movement. 0 = none. If the tank still
+                                        ;; trails behind the bot at speed, raise it until it sticks (try 1.0, then 2.0)
+
+(deftype blast-tank-part (process-drawable)
+  ((kind  int32)   ;; 0 = body, 1 = turret (child of the body)
+   (prev  vector :inline)   ;; body: the bot's position last frame (for *blast-tank-lead*)
+   )
+  (:state-methods
+    active
+    )
+  )
+
+(defun blast-tank-find ((this blast-bot-player))
+  ;; the first blast-tank-part among the bot's children (the turret is a child of the body), or #f
+  (let ((p (-> this child))
+        (found (the-as process #f))
+        )
+    (while (and p (not found))
+      (if (type? (-> p 0) blast-tank-part)
+          (set! found (the-as process (-> p 0)))
+          )
+      (set! p (-> p 0 brother))
+      )
+    found
+    )
+  )
+
+(defbehavior blast-tank-part-update blast-tank-part ()
+  (let ((bot (blast-bot-find)))
+    (cond
+      ((or (not bot) (not (blast-bot-ride?)) (not *blast-tank-enabled*))
+       ;; the ride is over (or the bot is gone): the model goes, the turret with it. Nothing runs after this.
+       (deactivate self)
+       )
+      (else
+        (let ((off (new 'stack-no-clear 'vector))
+              (sc *blast-tank-scale*)
+              (sx (* *blast-tank-scale* *blast-tank-width*))
+              (sy (* *blast-tank-scale* *blast-tank-height*))
+              (sz (* *blast-tank-scale* *blast-tank-length*))
+              )
+          (set-vector! (-> self root scale) sx sy sz 1.0)
+          (cond
+            ((zero? (-> self kind))
+             ;; body: placed from the bot
+             (set-vector! off *blast-tank-dx* *blast-tank-dy* *blast-tank-dz* 1.0)
+             (quaternion-copy! (-> self root quat) (-> (the-as blast-bot-player bot) root quat))
+             (vector-orient-by-quat! off off (-> self root quat))
+             (vector+! (-> self root trans) (-> (the-as blast-bot-player bot) root trans) off)
+             (let ((mv (new 'stack-no-clear 'vector)))
+               (vector-! mv (-> (the-as blast-bot-player bot) root trans) (-> self prev))
+               (vector+*! (-> self root trans) (-> self root trans) mv *blast-tank-lead*)
+               (vector-copy! (-> self prev) (-> (the-as blast-bot-player bot) root trans))
+               )
+             (quaternion-rotate-y! (-> self root quat) (-> self root quat) (* *blast-tank-yaw* 182.04445))
+             )
+            (else
+              ;; turret: placed from the body's joint 3 (same as the factory tank), the offset follows the body's size
+              (let ((body (the-as blast-tank-part (ppointer->process (-> self parent)))))
+                (set-vector! off
+                             (* *blast-tank-turret-dx* sx)
+                             (* *blast-tank-turret-dy* sy)
+                             (* *blast-tank-turret-dz* sz)
+                             1.0)
+                (quaternion-copy! (-> self root quat) (-> body root quat))
+                (vector-orient-by-quat! off off (-> self root quat))
+                (vector<-cspace! (-> self root trans) (-> body node-list data 3))
+                (vector+! (-> self root trans) (-> self root trans) off)
+                (quaternion-rotate-y! (-> self root quat) (-> self root quat) (* *blast-tank-turret-yaw* 182.04445))
+                )
+              )
+            )
+          )
+        (ja :num! (loop!))
+        )
+      )
+    )
+  0
+  )
+
+(defstate active (blast-tank-part)
+  :virtual #t
+  :code sleep-code
+  ;; placed in :post, not :trans, and the tank is a CHILD of the bot: a child's :post runs after its parent's, so the bot has
+  ;; finished moving when the tank reads its position (as a loose process in the entity pool it could run first and trail behind).
+  ;; ja-post, not transform-post: plain trsqv root, transform-post would call update-transforms on it, which only collide-shapes have
+  :post (behavior ()
+    (blast-tank-part-update)
+    (ja-post)
+    (none)
+    )
+  )
+
+;; the body spawns the turret from inside its own init, so the name must exist before the body of the function is compiled
+(define-extern blast-tank-part-init-by-other (function int object :behavior blast-tank-part))
+
+(defbehavior blast-tank-part-init-by-other blast-tank-part ((arg0 int))
+  (set! (-> self kind) arg0)
+  (set! (-> self root) (new 'process 'trsqv))
+  (let ((bot (blast-bot-find)))
+    (if bot
+        (vector-copy! (-> self root trans) (-> (the-as blast-bot-player bot) root trans))
+        )
+    )
+  (vector-copy! (-> self prev) (-> self root trans))
+  (quaternion-identity! (-> self root quat))
+  (set-vector! (-> self root scale) *blast-tank-scale* *blast-tank-scale* *blast-tank-scale* 1.0)
+  (cond
+    ((zero? arg0)
+     (initialize-skeleton self skel-blast-tank (the-as pair 0))
+     (ja-channel-set! 1)
+     (ja :group! fac-robotank-idle-ja :num! min)
+     (if (art-group-get-by-name *level* "fac-robotank-top" (the-as (pointer level) #f))
+         (process-spawn blast-tank-part 1 :init blast-tank-part-init-by-other :name "blast-tank-top" :to self)
+         )
+     )
+    (else
+      (initialize-skeleton self skel-blast-tank-top (the-as pair 0))
+      (ja-channel-set! 1)
+      (ja :group! fac-robotank-top-idle-ja :num! min)
+      )
+    )
+  (go-virtual active)
+  )
+
+;; called every frame from blast-bot-regrab (blastbot-main-mod.gc), next to blast-fighter-update
+(defun blast-tank-update ((this blast-bot-player))
+  (when (and *blast-tank-enabled* (blast-bot-ride?) (not (blast-tank-find this)))
+    (if (art-group-get-by-name *level* "fac-robotank" (the-as (pointer level) #f))
+        (process-spawn blast-tank-part 0 :init blast-tank-part-init-by-other :name "blast-tank" :to this)
+        )
+    )
+  (none)
+  )
