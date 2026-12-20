@@ -134,6 +134,7 @@
   (none)
   )
 
+(define-extern *blast-bot-carshot-bot* (pointer process))   ;; defined further down (the camera debug below uses it)
 (define *blast-bot-merge-cam-debug* #f)       ;; #t: once a second, while merged, print what the camera is really using to the console
 
 (defun blast-bot-merge-cam-debug ()
@@ -154,6 +155,11 @@
               (-> st fov) (-> st extra-follow-height) (-> st interp-time)
               (if (and (-> *camera* slave 0) (-> *camera* slave 0 next-state)) (-> *camera* slave 0 next-state name) #f)
               )
+      (let ((b (if *blast-bot-carshot-bot* (as-type (ppointer->process *blast-bot-carshot-bot*) process-drawable) #f)))
+        (if b
+            (format 0 "MergeCam: the camera is ~M m from the bot~%" (vector-vector-distance (camera-pos) (-> (the-as process-drawable b) root trans)))
+            )
+        )
       )
     )
   (none)
@@ -177,6 +183,13 @@
     (set-setting! 'string-max-height 'abs (+ 4096.0 (* 61440.0 (sin angle) z)) 0)
     (set-setting! 'string-min-length 'abs (+ -4096.0 (* 61440.0 (cos angle) z)) 0)
     (set-setting! 'string-max-length 'abs (+ 4096.0 (* 61440.0 (cos angle) z)) 0)
+    )
+  ;; Right after a ride starts the camera can sit off its string (20 m away, aimed below the bot) although the settings are right;
+  ;; only pressing R3 twice (first person and back) fixed it. 'teleport snaps the string camera to where its settings put it.
+  ;; Sent every frame from 0.3 s to 1.2 s after the ride started (the vehicle's own camera code is switched off by then).
+  (when (and (>= (current-time) (+ *blast-bot-merge-time* (seconds 0.3)))
+             (< (current-time) (+ *blast-bot-merge-time* (seconds 1.2))))
+    (send-event *camera* 'teleport)
     )
   ;; 'change-target runs reset-target-tracking (snaps the follow point, pitch and string), so only send it when the camera
   ;; is really not on the bot
@@ -420,6 +433,7 @@
 ;; still bounce off the bot (blast-bot-vehicle-wall), the one it rides is excluded there.
 (define *blast-bot-ride-in-missions* #t)      ;; #t: during a vehicle mission the merge becomes a ride (#f: merge is refused instead)
 (define *blast-bot-ride-always* #t)           ;; #t: every merge is a ride, even outside missions
+(define *blast-bot-torpedo-breakable* #t)    ;; #t: the Port Attack torpedo keeps taking crash damage while the bot rides it (wall hit = explosion)
 (define *blast-bot-ride-y-offset* -4096.0)    ;; bot origin relative to the car origin (4096 = 1 m): tune if it floats / sinks
 (define *blast-bot-ride-air-y-offset* 4096.0)
 (define *blast-bot-ride-height-adjust* 0.0) ;; smoothed offset relative to the car
@@ -446,7 +460,10 @@
   (dotimes (i 4) (set! (-> this ride-foot-offset i) 0.0))
   (set! (-> this hover-on) #t)
   ;; the bot's weapons, explosions and legs must not hurt the car it rides (this also stops everything else hurting it)
-  (send-event v 'ignore-damage #t)
+  ;; the Port Attack torpedo has to stay breakable: it explodes when it hits a wall, and that explosion is what fails the run
+  (if (not (and *blast-bot-torpedo-breakable* (= (-> v type symbol) 'htorpedo)))
+      (send-event v 'ignore-damage #t)
+      )
   (blast-bot-ride-hitbox-on v)
   ;; the camera is handled exactly like the normal merge (free orbit camera on the bot, the vehicle's camera code is switched off)
   (if *camera*
@@ -1179,7 +1196,8 @@
              ;; Some task managers switch the car's damage back on from their own code (the tube ride in comb-travel.gc sends
              ;; 'ignore-damage #f when the intro ends and again before the outro), so the car would take hits next to the bot.
              ;; Outside the listed vehicle missions the car must stay immune while the bot is on it: say so again a few times a second.
-             (when (and v (>= (current-time) *blast-bot-damage-resend*) (not (blast-bot-vehicle-mission?)))
+             (when (and v (>= (current-time) *blast-bot-damage-resend*) (not (blast-bot-vehicle-mission?))
+                        (not (and *blast-bot-torpedo-breakable* (= (-> v type symbol) 'htorpedo))))
                (set! *blast-bot-damage-resend* (+ (current-time) (seconds 0.25)))
                (send-event v 'ignore-damage #t)
                )

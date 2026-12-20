@@ -5,10 +5,11 @@
 ;; name in dgo: blastbot-ride-physics
 ;; dgos: GAME
 
-;; Anti-flip for the vehicle the bot rides. The bot only follows the car's heading (it never rolls or pitches), so when the car
+;; Anti-flip for the WASTELAND car the bot rides. The bot only follows the car's heading (it never rolls or pitches), so when the car
 ;; tumbles the bot stays upright on a car that is spinning under it. While riding on the ground, a car that tilts further than
 ;; *blast-bot-ride-max-tilt* is pulled back toward level every frame and the roll / pitch spin that is flipping it is damped.
 ;; Heading and driving are not touched, and anything under the limit (hills, ramps, bumps) is plain physics.
+;; Also makes city vehicles take their driving input from the pad (see blast-bot-city-take-wheel below).
 ;; Compiled AFTER blastbot-main-mod.o and blastbot-vehicle.o. Called at the start of blast-bot-ride-follow (blastbot-vehicle.gc):
 ;;   (blast-bot-ride-stabilize this v)
 ;; All values are read every frame, so they can be changed live from the REPL.
@@ -18,9 +19,32 @@
 (define *blast-bot-ride-anti-flip-rate* 0.2)   ;; how much of the way back to level it goes each frame, 0 .. 1
 (define *blast-bot-ride-anti-flip-damp* 0.5)   ;; roll / pitch spin left each frame while it is past the limit, 0 = stopped, 1 = untouched
 
+;; City vehicles (cars, bikes): the bot mounts Jak straight into the pilot seat, which skips the rest of the base game's get-on (it clears the
+;; car's ai-driving flag, and the car's own update then moves it into its player-control state). A traffic / mission car would keep its own
+;; AI at the wheel. 'blast-take-wheel is a new event in the city vehicle's event handler (vehicle.gc) that does that part; it is repeated
+;; every frame while riding and does nothing once the car is in player-control. The vehicle type is not available in GAME, hence the event.
+;; Not for wasteland cars, the h-warf or flying vehicles.
+(define *blast-bot-city-take-wheel* #t)
+
+(defun blast-bot-city-take-wheel ((v rigid-body-object))
+  (when (and *blast-bot-city-take-wheel*
+             (blast-bot-vehicle-type? (the-as process v) 'vehicle)
+             (not (blast-bot-vehicle-type? (the-as process v) 'wvehicle))
+             (not (blast-bot-warf?))
+             (not (blast-bot-flying-vehicle? (the-as process v)))
+             )
+    (send-event v 'blast-take-wheel)
+    )
+  (none)
+  )
+
 (defun blast-bot-ride-stabilize ((this blast-bot-player) (v rigid-body-object))
+  (blast-bot-city-take-wheel v)
+  ;; wasteland cars only: the h-warf, gliders and the other flying / hovering vehicles bank and pitch on purpose and the city vehicles
+  ;; have their own physics
   (when (and *blast-bot-ride-anti-flip*
              (not *blast-bot-ride-air*)
+             (blast-bot-vehicle-type? (the-as process v) 'wvehicle)
              (nonzero? (-> v rbody))
              )
     (let* ((rb (-> v rbody))

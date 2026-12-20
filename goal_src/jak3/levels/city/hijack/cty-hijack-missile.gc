@@ -272,6 +272,14 @@
 
 (define *missile-dist-far* 86016.0)
 
+;; The Blast Bot rides the pickup with 'ignore-damage #t on it (blastbot-vehicle.gc), so the missile blast sent to the car did nothing and the
+;; bot never heard about it. The explosion now also attacks the bot itself.
+(define-extern blast-bot-find (function process))
+(define *hijack-missile-hit-bot* #t)            ;; #t: a missile explosion also attacks the Blast Bot when it is near the blast
+(define *hijack-missile-bot-damage* 999.0)      ;; damage handed to the bot (its max health is 100, up to +100 with a vehicle bonus): 999 = destroyed
+(define *hijack-missile-bot-range* 40960.0)     ;; the bot counts as hit when it is within this of the blast (40960 = 10 m)
+(define *hijack-missile-hit-vehicle* #t)        ;; #t: the car takes the blast even while the bot has it on 'ignore-damage (the mission fails like the original)
+
 (defbehavior cty-hijack-missile-init-by-other cty-hijack-missile ((arg0 cty-hijack-missile-init-params))
   (set! (-> self level) (level-get *level* 'lctyhijk))
   (stack-size-set! (-> self main-thread) 256)
@@ -523,6 +531,9 @@
         (part-tracker-spawn part-tracker :to *entity-pool* :group group-hijack-kgpickup-explode)
         )
       )
+    (if *hijack-missile-hit-vehicle*
+        (send-event (handle->process (-> self track-obj)) 'ignore-damage #f)
+        )
     (send-event
       (handle->process (-> self track-obj))
       'attack
@@ -535,6 +546,28 @@
                                                           (penetrate-using (penetrate explode))
                                                           )
                           )
+      )
+    (when *hijack-missile-hit-bot*
+      (let ((bot (blast-bot-find)))
+        (when bot
+          (let ((d (vector-vector-distance (-> self root trans) (-> (the-as process-drawable bot) root trans))))
+            (format 0 "Hijack: missile blast is ~M m from the Blast Bot (range ~M m)~%" d *hijack-missile-bot-range*)
+            (when (>= *hijack-missile-bot-range* d)
+              (send-event
+                bot
+                'attack
+                #f
+                (static-attack-info ((id (new-attack-id))
+                                     (damage *hijack-missile-bot-damage*)
+                                     (mode 'eco-dark)
+                                     (penetrate-using (penetrate explode))
+                                     )
+                                    )
+                )
+              )
+            )
+          )
+        )
       )
     )
   :code (behavior ()

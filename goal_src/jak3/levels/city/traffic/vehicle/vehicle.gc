@@ -1236,6 +1236,21 @@
        (apply-damage this (* (-> this info damage hit-points) (- (-> this hit-points) f30-0)) a2-6)
        )
      )
+    (('blast-take-wheel)
+     ;; Blast Bot: it mounts Jak straight into the seat (change-mode 'pilot + pilot-on), which skips the rest of the base game's get-on:
+     ;; clearing ai-driving and then vehicle-method-129 sending a car that is being driven by the player into player-control (this is
+     ;; the same test it ends with). Without it a traffic / mission car keeps its own AI at the wheel. Repeating it is harmless.
+     (logclear! (-> this v-flags) (vehicle-flag ai-driving))
+     (when (and (logtest? (vehicle-flag player-driving) (-> this v-flags))
+                *target*
+                (!= (-> this crash-level) 3)
+                (focus-test? *target* pilot-riding)
+                (not (and (-> this next-state) (= (-> this next-state name) 'player-control)))
+                )
+       (go (method-of-object this player-control))
+       )
+     #t
+     )
     (('set-control-hook-ai)
      (set! v0-2 (method-of-object this control-hook-ai))
      (set! (-> this control-hook) (the-as (function vehicle vehicle-controls) v0-2))
