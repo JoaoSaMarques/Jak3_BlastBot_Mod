@@ -21,6 +21,12 @@
 ;; Only rigid-body-object is used (rigid-body-h is in the main game group), never the vehicle type itself.
 ;; stage: 0 none | 6 release Jak from the bot's grab | 7 wait for target-stance | 1 mount requested | 2 pilot-grab requested | 3 merged | 4 leaving (grab ended) | 5 get-off sent
 (define *blast-bot-merge-stage* 0)
+(define *blast-bot-enter-no-collision* #t)   ;; #t: the bot has no collision while it is entering a vehicle (merge stages 6, 7, 1 and 2)
+(define *blast-bot-enter-nocol* #f)             ;; #t while that collision is switched off (so it is given back exactly once)
+(define *blast-bot-merge-start* (the-as time-frame 0))   ;; when the bot last reached stage 3 (riding / merged): the camera reset is timed from this
+(define *blast-bot-prev-stage* 0)
+(define *blast-bot-nocol-until* (the-as time-frame 0))   ;; the bot has no collision until this time (set when it is summoned while Jak is in a vehicle)
+(define *blast-bot-spawn-nocol-time* (seconds 3))   ;; how long: summoned with L1 + R3 inside a vehicle
 ;; NOTE: a handle is 64 bits and a global symbol only keeps 32, so the vehicle is kept as a process pointer instead
 (define *blast-bot-merge-pp* (the-as (pointer process) #f))
 (define *blast-bot-merge-time* 0)
@@ -187,8 +193,8 @@
   ;; Right after a ride starts the camera can sit off its string (20 m away, aimed below the bot) although the settings are right;
   ;; only pressing R3 twice (first person and back) fixed it. 'teleport snaps the string camera to where its settings put it.
   ;; Sent every frame from 0.3 s to 1.2 s after the ride started (the vehicle's own camera code is switched off by then).
-  (when (and (>= (current-time) (+ *blast-bot-merge-time* (seconds 0.3)))
-             (< (current-time) (+ *blast-bot-merge-time* (seconds 1.2))))
+  (when (and (>= (current-time) (+ *blast-bot-merge-start* (seconds 0.3)))
+             (< (current-time) (+ *blast-bot-merge-start* (seconds 1.2))))
     (send-event *camera* 'teleport)
     )
   ;; 'change-target runs reset-target-tracking (snaps the follow point, pitch and string), so only send it when the camera
@@ -957,11 +963,51 @@
 (define *blast-bot-remount-time* (the-as time-frame 0))
 (define *blast-bot-remount-on* #t)
 (define *blast-bot-remount-tries* 0)   ;; remount cycles started that did not reach the re-merge yet: at most 3 in a row (no loops)
+
+;; Called right before spawn-my-bombbot when you press L1 + R3. If Jak is already sitting in a vehicle, the bot rides it at once
+;; (no 3 s wait after the last ride, no get-off / get-on remount) and has no collision for a moment, so the vehicle is not thrown away.
+(defun blast-bot-spawn-prep ()
+  (when (and *target* (blast-bot-pilot-state? (blast-bot-jak-state)))
+    (set! *blast-bot-merge-time* 0)
+    (set! *blast-bot-manual-enter-time* (current-time))   ;; same as Jak getting in by himself: no remount
+    (set! *blast-bot-remount* 0)
+    (set! *blast-bot-remount-tries* 0)
+    (set! *blast-bot-nocol-until* (+ (current-time) *blast-bot-spawn-nocol-time*))
+    )
+  (none)
+  )
 (define *blast-bot-pgrab-since* (the-as time-frame 0))
 (define *blast-bot-pgrab-timeout* (seconds 3))   ;; Jak stuck in target-pilot-grab with no scene playing: end the grab
 
 (defun blast-bot-merge-update ((this blast-bot-player))
   (blast-bot-merge-hp-update this)
+  ;; note the moment the bot becomes merged / riding (stage 3): blast-bot-merge-camera resets the camera shortly after it
+  (if (and (= *blast-bot-merge-stage* 3) (!= *blast-bot-prev-stage* 3))
+      (set! *blast-bot-merge-start* (current-time))
+      )
+  (set! *blast-bot-prev-stage* *blast-bot-merge-stage*)
+  ;; no collision while the bot is getting into a vehicle; it is given back (from the shape's backup copy) the moment that is over
+  (let ((entering (and *blast-bot-enter-no-collision*
+                       (or (= *blast-bot-merge-stage* 6) (= *blast-bot-merge-stage* 7)
+                           (= *blast-bot-merge-stage* 1) (= *blast-bot-merge-stage* 2)
+                           (< (current-time) *blast-bot-nocol-until*)))))
+    (cond
+      ((and entering (not *blast-bot-enter-nocol*))
+       (set! *blast-bot-enter-nocol* #t)
+       (let ((prim (-> this root root-prim)))
+         (set! (-> prim prim-core collide-as) (collide-spec))
+         (set! (-> prim prim-core collide-with) (collide-spec))
+         )
+       )
+      ((and (not entering) *blast-bot-enter-nocol*)
+       (set! *blast-bot-enter-nocol* #f)
+       (let ((prim (-> this root root-prim)))
+         (set! (-> prim prim-core collide-as) (-> this root backup-collide-as))
+         (set! (-> prim prim-core collide-with) (-> this root backup-collide-with))
+         )
+       )
+      )
+    )
   (blast-bot-flut-update this)
   (set! *blast-bot-carshot-site* 1)
   (blast-bot-carshot-update this)
@@ -1255,6 +1301,7 @@
 
 (defun blast-bot-vehicle-wall ((this blast-bot-player))
   (when (and *blast-bot-vehicle-wall*
+             (>= (current-time) *blast-bot-nocol-until*)   ;; not while the bot was just summoned inside a vehicle (it would throw it away)
              (not (blast-bot-comb-wild-ride-in? *active-pool*)))
     (let ((box *blast-bot-wall-box*)
           (hits *blast-bot-wall-hits*)

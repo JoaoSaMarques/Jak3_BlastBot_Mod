@@ -381,6 +381,8 @@
         )
       )
 
+    (define-extern blast-bot-spawn-prep (function none))   ;; blastbot-vehicle.gc
+
     (defun runs-every-frame ()
       ;; (increase-power-cell-by-one) This is a call to increase-power-cell-by-one defined in mod-common-functions.gc
 
@@ -398,6 +400,7 @@
         )
 
       (when (and *target* (cpad-hold? 0 l1) (cpad-pressed? 0 r3))
+        (blast-bot-spawn-prep)   ;; in a vehicle: ride at once, no collision for a moment (blastbot-vehicle.gc)
         (spawn-my-bombbot)
         )
 
