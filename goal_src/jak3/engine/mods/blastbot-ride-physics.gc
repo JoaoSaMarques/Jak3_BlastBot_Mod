@@ -19,11 +19,16 @@
 (define *blast-bot-ride-anti-flip-rate* 0.2)   ;; how much of the way back to level it goes each frame, 0 .. 1
 (define *blast-bot-ride-anti-flip-damp* 0.5)   ;; roll / pitch spin left each frame while it is past the limit, 0 = stopped, 1 = untouched
 
-;; City vehicles (cars, bikes): the bot mounts Jak straight into the pilot seat, which skips the rest of the base game's get-on (it clears the
-;; car's ai-driving flag, and the car's own update then moves it into its player-control state). A traffic / mission car would keep its own
-;; AI at the wheel. 'blast-take-wheel is a new event in the city vehicle's event handler (vehicle.gc) that does that part; it is repeated
-;; every frame while riding and does nothing once the car is in player-control. The vehicle type is not available in GAME, hence the event.
-;; Not for wasteland cars, the h-warf or flying vehicles.
+;; City vehicles (cars, bikes): the bot mounts Jak straight into the pilot seat (change-mode 'pilot + pilot-on). The base game does two more things
+;; when Jak gets on: it clears the car's ai-driving flag (bit 19), and the car's own update then moves it into its player-control state.
+;; A traffic car or bike is in its AI state ('active': ai-driving is set when it starts, and for hvehicles, which the h-bikes are, the pad is
+;; only read while ai-driving is clear: control-hook-player), so without this it keeps its AI at the wheel and ignores the pad. The h-warf and
+;; the hijack vehicles start parked ('waiting'), which never sets ai-driving, so they were never affected.
+;; Each frame while Jak is the driver (player-driving, bit 17): clear ai-driving, and send 'blast-take-wheel, a new event in the city
+;; vehicle's event handler (vehicle.gc) that enters player-control if the car is not in it yet (does nothing otherwise).
+;; The vehicle type is not available in GAME, so the flag is cleared through a raw pointer, as the camera flags are.
+;; Not for wasteland cars, the h-warf, or the real flying vehicles (the h-bikes count as flying while on their flight level, but they are
+;; bikes and need this too).
 (define *blast-bot-city-take-wheel* #t)
 
 (defun blast-bot-city-take-wheel ((v rigid-body-object))
@@ -31,8 +36,15 @@
              (blast-bot-vehicle-type? (the-as process v) 'vehicle)
              (not (blast-bot-vehicle-type? (the-as process v) 'wvehicle))
              (not (blast-bot-warf?))
-             (not (blast-bot-flying-vehicle? (the-as process v)))
+             (or (blast-bot-vehicle-type? (the-as process v) 'h-bike-base)
+                 (not (blast-bot-flying-vehicle? (the-as process v)))
+                 )
              )
+    (let ((fp (the-as (pointer uint64) (&-> v flags))))
+      (when (logtest? (-> fp 0) (the-as uint (shl 1 17)))
+        (set! (-> fp 0) (logclear (-> fp 0) (the-as uint (shl 1 19))))
+        )
+      )
     (send-event v 'blast-take-wheel)
     )
   (none)

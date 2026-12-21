@@ -866,6 +866,16 @@
 
 (define *gunship-door-joints* (new 'static 'boxed-array :type int32 4 5 6 7))
 
+;; Mod knobs
+(define *gunship-enemy-mult* 5.0)   ;; enemies per wave AND the most enemies allowed alive at once (x5 = 5 times the stock numbers)
+(define *gunship-attack-rate* 2.0)  ;; missile salvos and spin lasers come this many times more often (2.0 = half the waiting time)
+(define *gunship-min-missile-gap* 0.0)   ;; seconds: optional floor for the gap between missile salvos (0 = none, the attack rate decides)
+;; The missile blast only hurts processes whose process-mask is target / crate / enemy / guard / vehicle / civilian. The Blast Bot has none
+;; of those, so the explosion never damaged it. The blast now also attacks the bot directly when it is close enough.
+(define-extern blast-bot-find (function process))   ;; blastbot-main-mod.gc
+(define *gunship-missile-hits-bot* #t)
+(define *gunship-missile-bot-pad* 16384.0)          ;; the bot counts as hit when it is within the blast radius + this (the bot is big: 16384 = 4 m)
+
 (define *gunship-engine-segs-undamaged* (new 'static 'boxed-array :type uint64 #x4 #x10 #x100 #x40))
 
 (define *gunship-engine-segs-damaged* (new 'static 'boxed-array :type uint64 #x8 #x20 #x200 #x80))
@@ -1907,6 +1917,27 @@
               )
             )
           )
+        (when *gunship-missile-hits-bot*
+          (let ((bot (blast-bot-find)))
+            (when (and bot (not (focus-test? (the-as process-focusable bot) disable dead inactive)))
+              (when (< (vector-vector-distance (-> self dest-pos) (-> (the-as process-drawable bot) root trans))
+                       (+ f30-0 *gunship-missile-bot-pad*)
+                       )
+                (send-event
+                  bot
+                  'attack
+                  #f
+                  (static-attack-info :mask (vehicle-impulse-factor) ((id (-> self attack-id))
+                                                                      (damage 12.0)
+                                                                      (vehicle-damage-factor 1.0)
+                                                                      (vehicle-impulse-factor 1.0)
+                                                                      )
+                                      )
+                  )
+                )
+              )
+            )
+          )
         (let ((s5-1 (the-as target (as-type *target* process-focusable))))
           (when (and s5-1 (< (vector-vector-distance (get-trans s5-1 0) gp-0) (-> gp-0 w)))
             (if (and (logtest? (process-mask target crate enemy guard vehicle civilian) (-> s5-1 mask))
@@ -2006,6 +2037,22 @@
 
 ;; WARN: Return type mismatch time-frame vs none.
 (defmethod protect-gunship-method-38 ((this protect-gunship) (arg0 int) (arg1 float))
+  ;; mod: a new salvo can start while the last one is still being launched / aimed. Resetting the salvo state throws away the handles of
+  ;; missiles that were launched but not told to attack yet, and they flew off forever. Send those the attack order first
+  ;; (at their own aim point, or at the player if they were not aimed yet), so every missile still lands.
+  (let ((mi (-> this missile-info))
+        (i (-> this missile-info missile-shoot-index))
+        )
+    (while (< i (-> mi missile-launch-index))
+      (send-event
+        (handle->process (-> mi missile-handles i))
+        'attack-targ
+        (if (< i (-> mi missile-probe-index)) (-> mi missile-dest-positions i) (target-pos 0))
+        180
+        )
+      (+! i 1)
+      )
+    )
   (init (-> this missile-info))
   (set! (-> this missile-info num-missiles) arg0)
   (let* ((f30-0 65536.0)
@@ -2570,7 +2617,7 @@
     (if (handle->process (-> *active-gunships* (-> this other-ship-index) proc))
         (set! f28-1 (* 2.0 f28-1))
         )
-    (set! (-> this next-fire-missile-time) (+ (current-time) (the int (* 300.0 f28-1))))
+    (set! (-> this next-fire-missile-time) (+ (current-time) (the int (* 300.0 (fmax *gunship-min-missile-gap* (/ f28-1 *gunship-attack-rate*))))))
     )
   (set! (-> this suppress-times (log2 32)) (+ (current-time) (seconds 2)))
   (set! (-> this suppress-times (log2 8)) (+ (current-time) (seconds 2)))
@@ -2656,7 +2703,7 @@
 
 (defmethod protect-gunship-method-54 ((this protect-gunship))
   (let ((f0-1 (lerp 5.0 8.0 (-> this base-difficulty))))
-    (lerp 2.0 f0-1 (-> this difficulty))
+    (* *gunship-enemy-mult* (lerp 2.0 f0-1 (-> this difficulty)))
     )
   )
 
@@ -2827,7 +2874,7 @@
               (when (< (-> self spawn-info next-spawn-time) (current-time))
                 (cond
                   ((spawn-enemy self (the-as gunship-cmd-spawn-type s5-1))
-                   (set! (-> self spawn-info next-spawn-time) (+ (current-time) (seconds 0.5)))
+                   (set! (-> self spawn-info next-spawn-time) (+ (current-time) (the int (/ 150.0 *gunship-enemy-mult*))))   ;; stock: 0.5 s between spawns; shorter so a bigger wave is not slower
                    (+! (-> self spawn-info counts s5-1) -1)
                    #t
                    )
@@ -3101,7 +3148,8 @@
     )
   :exit (behavior ()
     (set! (-> self next-spin-laser-time)
-          (the-as time-frame (+ (mod (the-as int (rand-uint31-gen *random-generator*)) 1501) 5250 (current-time)))
+          (the-as time-frame (+ (the int (/ (the float (+ (mod (the-as int (rand-uint31-gen *random-generator*)) 1501) 5250)) *gunship-attack-rate*))
+                                (current-time)))
           )
     )
   :trans (behavior ()

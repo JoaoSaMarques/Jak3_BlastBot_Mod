@@ -22,7 +22,7 @@
 
 (define *background-draw-engine* (new 'global 'engine 'draw 10 connection))
 
-(define *matrix-engine* (new 'global 'boxed-array handle 384))
+(define *matrix-engine* (new 'global 'boxed-array handle 1024))   ;; mod: stock is 384
 
 (set! (-> *matrix-engine* length) 0)
 

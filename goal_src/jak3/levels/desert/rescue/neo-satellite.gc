@@ -3450,6 +3450,50 @@
     )
   )
 
+;; The whip ropes that slide over the floor while the satellite sits and spins (neo-sat-sit-and-spin, one more rope every stage).
+;; The Blast Bot has a second collider only so enemies can find and target it (blastbot-main-mod.gc): a 6 m sphere that reaches about
+;; 3 m below the bot. It is solid and the probe only reports the closest thing it hits, so for the bot the rope always "hit" that
+;; sphere and jumping over a rope never worked. For the bot the rope segment is tested against its real hit spheres instead
+;; (body and legs: collide-as jak + solid). Jak is not affected: he still uses the probe result.
+(define *neo-sat-laser-ignore-aggro* #t)
+
+(defun neo-sat-seg-hits-bot? ((a vector) (b vector) (bot process-drawable))
+  (let ((grp (the-as collide-shape-prim-group (-> (the-as collide-shape (-> bot root)) root-prim)))
+        (ab (vector-! (new 'stack-no-clear 'vector) b a))
+        (hit #f)
+        )
+    (let ((len2 (vector-dot ab ab)))
+      (dotimes (i (the-as int (-> grp num-children)))
+        (let ((p (-> grp child i)))
+          (when (and (logtest? (-> p prim-core collide-as) (collide-spec jak))
+                     (logtest? (-> p prim-core action) (collide-action solid))
+                     (< 0.0 (-> p world-sphere w))
+                     )
+            (let* ((c (-> p world-sphere))
+                   (ac (vector-! (new 'stack-no-clear 'vector) c a))
+                   (u (if (< 0.001 len2) (fmax 0.0 (fmin 1.0 (/ (vector-dot ac ab) len2))) 0.0))
+                   (q (vector+float*! (new 'stack-no-clear 'vector) a ab u))
+                   )
+              (if (>= (+ (-> c w) 40.96) (vector-vector-distance q c))
+                  (set! hit #t)
+                  )
+              )
+            )
+          )
+        )
+      )
+    hit
+    )
+  )
+
+(defun neo-sat-laser-real-hit? ((proc process) (a vector) (b vector))
+  (cond
+    ((not *neo-sat-laser-ignore-aggro*) #t)
+    ((= (-> proc type symbol) 'blast-bot-player) (neo-sat-seg-hits-bot? a b (the-as process-drawable proc)))
+    (else #t)
+    )
+  )
+
 ;; WARN: Function (method 227 neo-sat) has a return type of none, but the expression builder found a return statement.
 (defmethod neo-sat-method-227 ((this neo-sat) (arg0 int))
   (if (or (not (and (-> this next-state) (= (-> this next-state name) 'neo-sat-sit-and-spin)))
@@ -3498,7 +3542,7 @@
                  (set! s1-0 v1-29)
                  )
                )
-             (when s1-0
+             (when (and s1-0 (neo-sat-laser-real-hit? s2-2 (-> v1-18 pos) (-> a0-8 pos)))
                (send-event
                  s2-2
                  'attack

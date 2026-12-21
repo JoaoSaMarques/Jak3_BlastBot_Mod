@@ -36,6 +36,9 @@
 (define *blast-bot-merge-cam-time* 0)        ;; last time the camera was re-pointed at the bot while merged
 (define *blast-bot-merge-ride* #f)            ;; the current merge is a ride (set when the merge starts)
 (define *blast-bot-ride-air* #f)
+(define *blast-bot-exit-debug* #f)            ;; #t: print every merge stage change with the time in ticks (300 = 1 second), to measure the exit wait
+(define *blast-bot-stage-seen* 0)
+(define *blast-bot-exit-release* 0.5)         ;; seconds after Jak starts his get-off (Triangle) before the bot is free to move again; 99.0 = wait for the whole get-off like before
 (define *blast-bot-merge-box* (new 'global 'vector))
 (define *blast-bot-merge-hits* (new 'global 'array 'collide-shape 32))
 
@@ -452,6 +455,7 @@
 
 (define-extern blast-bot-city-destroy-grid-in? (function process-tree symbol))
 (define-extern blast-bot-flying-vehicle? (function process symbol))
+(define-extern blast-bot-ride-stabilize (function blast-bot-player rigid-body-object none))   ;; blastbot-ride-physics.gc
 
 (defun blast-bot-ride-start ((this blast-bot-player) (v rigid-body-object))
   (set! *blast-bot-ride-air*
@@ -510,6 +514,8 @@
   (when (blast-bot-flying-vehicle? (the-as process v))
     (set! *blast-bot-ride-air* #t)
     )
+  ;; blastbot-ride-physics.gc: wasteland cars can't flip over, city cars / bikes get their driving input (ai-driving cleared, player-control)
+  (blast-bot-ride-stabilize this v)
   (let ((fwd (new 'stack-no-clear 'vector)))
     (vector-copy! (-> this root trans) (-> v root trans))
     (+! (-> this root trans y) (if *blast-bot-ride-air* *blast-bot-ride-air-y-offset* *blast-bot-ride-y-offset*))
@@ -1261,6 +1267,13 @@
             (set! *blast-bot-merge-stage* 5)
             (set! *blast-bot-merge-time* (current-time))
             )
+           ;; The game's own Triangle handler in the pilot stance starts the get-off on the same frame Triangle is pressed, so by the time
+           ;; the bot looks here Jak is already in target-pilot-get-off (or has even left it): there is nothing left to ask for, and waiting for
+           ;; the pilot stance never ends until the 2 s timeout below. Go straight to waiting for him to be out.
+           ((or (= st 'target-pilot-get-off) (not (blast-bot-pilot-state? st)))
+            (set! *blast-bot-merge-stage* 5)
+            (set! *blast-bot-merge-time* (current-time))
+            )
            ((> (- (current-time) *blast-bot-merge-time*) (seconds 2))
             (set! *blast-bot-merge-stage* 0)
             )
@@ -1268,7 +1281,14 @@
          )
         ((= stage 5)
          ;; wait until Jak is out of the pilot states, then the regrab watchdog puts him back in the bot
-         (when (or (not (blast-bot-pilot-state? st)) (> (- (current-time) *blast-bot-merge-time*) (seconds 4)))
+         ;; The bot does not have to wait for Jak's whole get-off animation: the regrab watchdog and the auto-ride both leave Jak alone while he
+         ;; is in a pilot state (the auto-ride only looks at pilot-stance / perch, and not for 3 s after Triangle), so a moment after the
+         ;; get-off has started the bot can move again and Jak is put back in it when he has landed.
+         (when (or (not (blast-bot-pilot-state? st))
+                   (> (- (current-time) *blast-bot-merge-time*) (seconds 4))
+                   (and (= st 'target-pilot-get-off)
+                        (> (- (current-time) *blast-bot-merge-time*) (the-as time-frame (the int (* 300.0 *blast-bot-exit-release*)))))
+                   )
            (set! *blast-bot-merge-stage* 0)
            )
          )
@@ -1277,6 +1297,16 @@
           (blast-bot-merge-cam-hi-on)
           (blast-bot-merge-cam-hi-off)
           )
+      (when (!= *blast-bot-merge-stage* *blast-bot-stage-seen*)
+        (if *blast-bot-exit-debug*
+            (begin
+              (format 0 "Blast Bot: merge stage ~D -> ~D at ~D ticks (Jak ~A)~%" *blast-bot-stage-seen* *blast-bot-merge-stage* (current-time) st)
+              (format 0 "Blast Bot:   bot y ~M  jak y ~M  floor ~M~%"
+                      (-> this root trans y) (if *target* (-> *target* control trans y) 0.0) (blast-bot-ground-y this 12288.0))
+              )
+            )
+        (set! *blast-bot-stage-seen* *blast-bot-merge-stage*)
+        )
       (if (and (>= *blast-bot-merge-stage* 1) (<= *blast-bot-merge-stage* 5))
           (blast-bot-merge-kill-vehicle-huds)
           )
