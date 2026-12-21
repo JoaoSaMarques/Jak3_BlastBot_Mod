@@ -867,8 +867,9 @@
 (define *gunship-door-joints* (new 'static 'boxed-array :type int32 4 5 6 7))
 
 ;; Mod knobs
-(define *gunship-enemy-mult* 5.0)   ;; enemies per wave AND the most enemies allowed alive at once (x5 = 5 times the stock numbers)
-(define *gunship-attack-rate* 2.0)  ;; missile salvos and spin lasers come this many times more often (2.0 = half the waiting time)
+(define *gunship-enemy-mult* 10.0)   ;; enemies per wave AND the most enemies allowed alive at once (x5 = 5 times the stock numbers)
+(define *gunship-attack-rate* 5.0)  ;; missile salvos and spin lasers come this many times more often (2.0 = half the waiting time)
+(define *gunship-laser-damage-mult* 10.0)   ;; the spinning laser does this many times its stock damage (stock: 1.0 per hit)
 (define *gunship-min-missile-gap* 0.0)   ;; seconds: optional floor for the gap between missile salvos (0 = none, the attack rate decides)
 ;; The missile blast only hurts processes whose process-mask is target / crate / enemy / guard / vehicle / civilian. The Blast Bot has none
 ;; of those, so the explosion never damaged it. The blast now also attacks the bot directly when it is close enough.
@@ -3116,7 +3117,7 @@
           #f
           (static-attack-info
             :mask (vehicle-impulse-factor)
-            ((id (new-attack-id)) (damage 1.0) (vehicle-damage-factor 1.0) (vehicle-impulse-factor 1.0) (mode 'shock))
+            ((id (new-attack-id)) (damage (* 1.0 *gunship-laser-damage-mult*)) (vehicle-damage-factor 1.0) (vehicle-impulse-factor 1.0) (mode 'shock))
             )
           )
         (send-event this 'notify 'attack s5-2)
