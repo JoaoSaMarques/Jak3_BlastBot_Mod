@@ -35,17 +35,26 @@
   (when (and *blast-bot-city-take-wheel*
              (blast-bot-vehicle-type? (the-as process v) 'vehicle)
              (not (blast-bot-vehicle-type? (the-as process v) 'wvehicle))
-             (not (blast-bot-warf?))
-             (or (blast-bot-vehicle-type? (the-as process v) 'h-bike-base)
-                 (not (blast-bot-flying-vehicle? (the-as process v)))
-                 )
              )
+    ;; 1. Jak is the driver (player-driving, bit 17), so the AI is not: clear ai-driving (bit 19). This is the part that gives the pad its
+    ;;    steering and throttle (hvehicle's control-hook-player reads the pad only while ai-driving is clear). Safe for every city vehicle,
+    ;;    h-warf and flying ones included: the flag is never wanted while the player drives.
     (let ((fp (the-as (pointer uint64) (&-> v flags))))
       (when (logtest? (-> fp 0) (the-as uint (shl 1 17)))
         (set! (-> fp 0) (logclear (-> fp 0) (the-as uint (shl 1 19))))
         )
       )
-    (send-event v 'blast-take-wheel)
+    ;; 2. make sure the car is in its player-control state (the event does nothing if it already is). Not for the h-warf or the real
+    ;;    flying vehicles (gliders, torpedoes), which have their own get-on; the h-bikes and h-cars count as flying on their flight level
+    ;;    but are ordinary cars here.
+    (when (and (not (blast-bot-warf?))
+               (or (blast-bot-vehicle-type? (the-as process v) 'h-bike-base)
+                   (blast-bot-vehicle-type? (the-as process v) 'h-car-base)
+                   (not (blast-bot-flying-vehicle? (the-as process v)))
+                   )
+               )
+      (send-event v 'blast-take-wheel)
+      )
     )
   (none)
   )

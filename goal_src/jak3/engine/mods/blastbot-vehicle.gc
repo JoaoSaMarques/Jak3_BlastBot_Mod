@@ -24,6 +24,10 @@
 (define *blast-bot-enter-no-collision* #t)   ;; #t: the bot has no collision while it is entering a vehicle (merge stages 6, 7, 1 and 2)
 (define *blast-bot-enter-nocol* #f)             ;; #t while that collision is switched off (so it is given back exactly once)
 (define *blast-bot-merge-start* (the-as time-frame 0))   ;; when the bot last reached stage 3 (riding / merged): the camera reset is timed from this
+(define *blast-bot-city-cam-reset-end* 2.5)   ;; seconds after the ride starts that the camera keeps being snapped back onto its string on CITY vehicles (the others: 1.2)
+(define *blast-bot-cam-vstate* (the-as symbol #f))          ;; the ridden vehicle's state last frame (a state change knocks the camera off its string again)
+(define *blast-bot-cam-vstate-time* (the-as time-frame 0))  ;; when it last changed
+(define-extern blast-bot-city-ride? (function symbol))      ;; blastbot-fighter.gc
 (define *blast-bot-prev-stage* 0)
 (define *blast-bot-nocol-until* (the-as time-frame 0))   ;; the bot has no collision until this time (set when it is summoned while Jak is in a vehicle)
 (define *blast-bot-spawn-nocol-time* (seconds 3))   ;; how long: summoned with L1 + R3 inside a vehicle
@@ -196,8 +200,30 @@
   ;; Right after a ride starts the camera can sit off its string (20 m away, aimed below the bot) although the settings are right;
   ;; only pressing R3 twice (first person and back) fixed it. 'teleport snaps the string camera to where its settings put it.
   ;; Sent every frame from 0.3 s to 1.2 s after the ride started (the vehicle's own camera code is switched off by then).
-  (when (and (>= (current-time) (+ *blast-bot-merge-start* (seconds 0.3)))
-             (< (current-time) (+ *blast-bot-merge-start* (seconds 1.2))))
+  ;; On city vehicles the camera is knocked off again later (the car enters player-control a frame or two after boarding, and Jak's own pilot
+  ;; camera arrives with it), so the window is longer there, and it is also opened whenever the vehicle's state changes.
+  (let ((v (the-as process (blast-bot-merge-vehicle)))
+        (vstate (the-as symbol #f))
+        )
+    (if (and v (-> v next-state))
+        (set! vstate (-> v next-state name))
+        )
+    (when (and vstate (!= vstate *blast-bot-cam-vstate*))
+      (set! *blast-bot-cam-vstate* vstate)
+      (set! *blast-bot-cam-vstate-time* (current-time))
+      )
+    )
+  (when (or (and (>= (current-time) (+ *blast-bot-merge-start* (seconds 0.3)))
+                 (< (current-time) (+ *blast-bot-merge-start* (if (blast-bot-city-ride?)
+                                                                    (the-as time-frame (the int (* 300.0 *blast-bot-city-cam-reset-end*)))
+                                                                    (seconds 1.2)
+                                                                    )))
+                 )
+            (and (blast-bot-city-ride?)
+                 (>= *blast-bot-cam-vstate-time* *blast-bot-merge-start*)
+                 (< (current-time) (+ *blast-bot-cam-vstate-time* (seconds 0.5)))
+                 )
+            )
     (send-event *camera* 'teleport)
     )
   ;; 'change-target runs reset-target-tracking (snaps the follow point, pitch and string), so only send it when the camera

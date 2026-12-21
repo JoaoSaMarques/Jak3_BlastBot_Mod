@@ -1511,7 +1511,7 @@
   )
 
 ;; the bone-matrix engine and the entity pool are small: never keep more than this many clones alive at once (every enemy that is born adds *enemy-clone-count* more)
-(define *enemy-clone-max* 40)
+(define *enemy-clone-max* 80)
 
 (defun enemy-clone-live-count ()
   (let ((n 0))
@@ -1521,6 +1521,83 @@
           )
       )
     (the-as int n)
+    )
+  )
+
+;; clone placement: walk out from the original towards the wanted ring position and only accept a spot with a clear way there
+;; (no nav-mesh edge, no wall) and floor under it, moving closer to the original until one passes. If none does, the clone
+;; still spawns, at the original's own spot (its nearest nav-mesh point). Writes the spot into out, always returns #t.
+(defun enemy-clone-find-spot ((arg0 enemy) (out vector) (angle float) (radius float) (hover symbol))
+  (let ((origin (new 'stack-no-clear 'vector))
+        (travel (new 'stack-no-clear 'vector))
+        (q (new 'stack-no-clear 'collide-query))
+        (poly (the-as nav-poly #f))
+        )
+    (vector-copy! origin (-> arg0 root trans))
+    (if (nonzero? (-> arg0 nav))
+        (set! poly (closest-point-on-mesh (-> arg0 nav) origin (-> arg0 root trans) (the-as nav-poly #f)))
+        )
+    (set! (-> q radius) 4096.0)
+    (set! (-> q collide-with) (collide-spec backgnd obstacle))
+    (set! (-> q ignore-process0) arg0)
+    (set! (-> q ignore-process1) #f)
+    (set! (-> q ignore-pat) (new 'static 'pat-surface :noentity #x1 :nojak #x1 :probe #x1 :noendlessfall #x1 :board #x1))
+    (set! (-> q action-mask) (collide-action solid))
+    (dotimes (try 20)
+      (let ((a (+ angle (* 5461.0 (the float (mod try 4)))))
+            (r (* radius (- 1.0 (* 0.22 (the float (/ try 4))))))
+            (ok #t)
+            )
+        (set-vector! travel (* r (sin a)) 0.0 (* r (cos a)) 1.0)
+        (vector+! out origin travel)
+        ;; nav-mesh: the straight line from the original must not cross an edge of the mesh
+        (when poly
+          (let ((info (new 'stack-no-clear 'clamp-travel-vector-to-mesh-return-info)))
+            (set! (-> info poly) poly)
+            (clamp-vector-to-mesh-no-gaps (-> arg0 nav) origin (-> info poly) travel info)
+            (if (-> info found-boundary)
+                (set! ok #f)
+                )
+            )
+          (set-vector! travel (* r (sin a)) 0.0 (* r (cos a)) 1.0)
+          )
+        ;; walls: a 1 m sphere cast 2 m above the floor, continued 2 m past the spot
+        (when ok
+          (vector-copy! (-> q start-pos) origin)
+          (+! (-> q start-pos y) 8192.0)
+          (vector-float*! (-> q move-dist) travel (/ (+ r 8192.0) r))
+          (if (>= (fill-and-probe-using-line-sphere *collide-cache* q) 0.0)
+              (set! ok #f)
+              )
+          )
+        ;; floor: within 6 m of the original's height (hovering clones only need something below them)
+        (when ok
+          (vector-copy! (-> q start-pos) out)
+          (+! (-> q start-pos y) 24576.0)
+          (set-vector! (-> q move-dist) 0.0 (if hover -163840.0 -49152.0) 0.0 1.0)
+          (let ((hit (fill-and-probe-using-line-sphere *collide-cache* q)))
+            (cond
+              ((< hit 0.0)
+               (set! ok #f)
+               )
+              ((not hover)
+               ;; the hit is the center of the 1 m probe sphere, the floor is 1 m below it
+               (set! (-> out y) (+ (-> q start-pos y) (* hit (-> q move-dist y)) -4096.0))
+               )
+              )
+            )
+          )
+        (if ok
+            (return #t)
+            )
+        )
+      )
+  ;; last resort: on top of the original, pushed apart afterwards by the enemies' own collision
+  (vector-copy! out origin)
+  (if *enemy-clone-log*
+      (format 0 "Clones: no clear spot for ~A, spawning at the original~%" (-> arg0 type))
+      )
+  #t
     )
   )
 
@@ -1547,13 +1624,6 @@
                (angle (+ base-angle (* 10922.667 (the float i))))
                (radius (* *enemy-clone-spacing* (+ 1.0 (the float (/ i 6)) (* 0.4 (rand-vu)))))
                )
-          (vector-copy! (-> params trans) (-> arg0 root trans))
-          (+! (-> params trans x) (* radius (sin angle)))
-          (+! (-> params trans z) (* radius (cos angle)))
-          ;; a sentinel cloned from a ground enemy hovers higher than where the ground enemy stands
-          (if (and hover (not orig-hover))
-              (+! (-> params trans y) *enemy-clone-hover-height*)
-              )
           (quaternion-copy! (-> params quat) (-> arg0 root quat))
           (set! (-> params entity) (-> arg0 entity))
           (set! (-> params directed?) #f)
@@ -1562,9 +1632,16 @@
           (set! (-> params art-level) (res-lump-struct (-> arg0 entity) 'art-level symbol))
           ;; spydroids and metalhead-flitters come in pairs: the second one is spawned 3 m to the side of the first
           (dotimes (k (if (or (= ctype spydroid) (= ctype metalhead-flitter)) 2 1))
-            (when (< (the-as int (enemy-clone-live-count)) *enemy-clone-max*)
-              (if (= k 1)
-                  (+! (-> params trans x) 12288.0)
+            (when (and (< (the-as int (enemy-clone-live-count)) *enemy-clone-max*)
+                       ;; the second of a pair gets its own spot, a bit further round the ring
+                       (enemy-clone-find-spot arg0 (-> params trans) (+ angle (* 3000.0 (the float k))) radius hover)
+                       )
+              ;; a sentinel cloned from a ground enemy hovers higher than where the ground enemy stands
+              (if (and hover (not orig-hover))
+                  (+! (-> params trans y) *enemy-clone-hover-height*)
+                  )
+              (if (and hover orig-hover)
+                  (set! (-> params trans y) (-> arg0 root trans y))
                   )
               ;; process-spawn needs a compile-time type name, so this is its expansion with the runtime type
               ;; a clone is only spawned when there is a free slot in the clone list. A clone that is not in the list is never killed with its
