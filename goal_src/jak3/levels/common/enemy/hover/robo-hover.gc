@@ -1161,10 +1161,11 @@
         (let ((s4-1 (vector-z-quaternion! (new 'stack-no-clear 'vector) (get-quat (the-as process-focusable a0-4) 0)))
               (s5-2 (vector-normalize-copy! (new 'stack-no-clear 'vector) s5-1 1.0))
               )
-          (and (< 0.0 (vector-dot s4-1 s5-2)) (and (< (-> this next-fire-time) (current-time))
+          ;; mod: no "only from in front of the target" rule, and a wider height angle (45 deg), for every target
+          (and #t (and (< (-> this next-fire-time) (current-time))
                                                    (get-focus! this)
                                                    (< f30-0 225280.0)
-                                                   (and (< (fabs (vector-x-angle s5-2)) 3640.889)
+                                                   (and (< (fabs (vector-x-angle s5-2)) 8192.0)
                                                         (pointing-toward? this (-> this focus-pos) 5461.3335)
                                                         (should-check-los? (-> this los) (seconds 0.4))
                                                         )

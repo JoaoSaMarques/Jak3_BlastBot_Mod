@@ -328,6 +328,8 @@
 (define *blast-bot-max-health* 100.0)
 (define *blast-bot-damage-scale* 1.0)
 (define *blast-bot-invuln-time* 0.3)
+;; used instead during the centipede fight: its volley shots land closer together than 0.3 s
+(define *blast-bot-centipede-invuln-time* 0.07)
 ;; damage per lava tick; ticks are paced by *blast-bot-invuln-time*
 (define *blast-bot-lava-damage* 10.0)
 (define *blast-bot-god-mode* #f)
@@ -2477,6 +2479,47 @@
     )
   )
 
+;; ---- Out of bounds ----
+;; The pit death above only runs inside the jump code and only while Jak is riding in grab-ride, so a bot that hovers / is
+;; pushed out of the level never died. This one runs every frame in every mode: no floor at all within *blast-bot-pit-depth*
+;; below the bot for *blast-bot-void-time* seconds = dead. Not while merged with a vehicle (aircraft fly high), on an elevator,
+;; or in god mode.
+(define *blast-bot-void-kill* #t)
+(define *blast-bot-void-time* 3.0)
+(define *blast-bot-void-since* (the-as time-frame 0))
+(define *blast-bot-void-frames* 99)
+(define *blast-bot-void-floor* #t)
+
+(defun blast-bot-void-check ((this blast-bot-player))
+  (when (and *blast-bot-void-kill*
+             (not *blast-bot-god-mode*)
+             (< 0.0 (-> this health))
+             (zero? *blast-bot-merge-stage*)
+             (not *blast-bot-on-elevator*)
+             )
+    (+! *blast-bot-void-frames* 1)
+    (when (< 5 *blast-bot-void-frames*)
+      (set! *blast-bot-void-frames* 0)
+      (set! *blast-bot-void-floor* (blast-bot-deep-floor? this))
+      )
+    (cond
+      (*blast-bot-void-floor*
+       (set! *blast-bot-void-since* 0)
+       )
+      (else
+        (if (zero? *blast-bot-void-since*)
+            (set! *blast-bot-void-since* (current-time))
+            )
+        (when (>= (- (current-time) *blast-bot-void-since*) (the int (* 300.0 *blast-bot-void-time*)))
+          (format 0 "Blast Bot: out of bounds, instant death~%")
+          (set! (-> this health) 0.0)
+          )
+        )
+      )
+    )
+  (none)
+  )
+
 (defun blast-bot-pit-kill ((this blast-bot-player) (why symbol))
   (when (and *blast-bot-pit-kill*
              (not *blast-bot-god-mode*)
@@ -4521,7 +4564,15 @@
       (else
         (set! (-> this last-hit-id) id)
         (set! (-> this hit-until)
-              (+ (current-time) (the int (* *blast-bot-invuln-time* (the float (seconds 1)))))
+              (+ (current-time) (the int (* (let ((boss (handle->process (-> *game-info* health-bar-owner))))
+                                         (if (and boss (= (-> boss type symbol) 'mh-centipede))
+                                             *blast-bot-centipede-invuln-time*
+                                             *blast-bot-invuln-time*
+                                             )
+                                         )
+                                       (the float (seconds 1))
+                                       )
+                            ))
               )
         (set! (-> this hit-flash) 1.0)
         (set! (-> this health) (fmax 0.0 (- (-> this health) (* amount *blast-bot-damage-scale* *blast-bot-damage-mult*))))
@@ -4985,6 +5036,7 @@
         (blast-bot-jump-update self)   ;; X is the car's accelerator while riding
         )
     (blast-bot-hazard-check self)
+    (blast-bot-void-check self)
     (blast-bot-vehicle-wall self)
     (blast-bot-merge-update self)
     (if (= *blast-bot-merge-stage* 3)

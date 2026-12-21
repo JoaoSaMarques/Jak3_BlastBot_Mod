@@ -132,6 +132,7 @@
        (logtest? (process-mask enemy guard metalhead kg-robot vehicle) (-> p mask))
        (not (sentinel-ally-wcar? p))
        (not (sentinel-ally-own-vehicle? this p))
+       (!= (-> p type symbol) 'precur-bomb)   ;; the dark maker ship's bombs (the balls): they carry the enemy mask but are not enemies
        (not (logtest? (process-mask crate civilian) (-> p mask)))
        (not (spydroid-ally-ignored-type? p))
        (not (logtest? (-> p focus-status) (focus-status disable dead ignore grabbed)))

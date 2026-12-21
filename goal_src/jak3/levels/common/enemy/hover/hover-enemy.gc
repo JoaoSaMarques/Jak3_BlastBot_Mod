@@ -69,6 +69,20 @@
     )
   )
 
+;; mod: a hover enemy whose hover nav has no valid nav-network (seen on clones spawned in the city) crashed the game inside
+;; hover-nav-control-method-20 (EXCEPTION_ACCESS_VIOLATION). Such an enemy cannot fly anyway, so it is killed instead.
+(defbehavior hover-enemy-nav-ok? hover-enemy ()
+  (cond
+    ((and (nonzero? (-> self hover)) (valid? (-> self hover nav) nav-network (the-as string #f) #f 0))
+     #t
+     )
+    (else
+      (send-event self 'instant-death)
+      #f
+      )
+    )
+  )
+
 (defbehavior hover-enemy-dest-post hover-enemy ()
   (local-vars (at-0 int) (at-1 int))
   (rlet ((vf0 :class vf)
@@ -146,41 +160,43 @@
   )
 
 (defbehavior hover-enemy-hostile-post hover-enemy ()
-  (let ((a1-0 (new 'stack-no-clear 'event-message-block)))
-    (set! (-> a1-0 from) (process->ppointer self))
-    (set! (-> a1-0 num-params) 0)
-    (set! (-> a1-0 message) 'get-formation)
-    (let* ((t9-0 send-event-function)
-           (v1-2 (-> self formation-entity))
-           (a0-2 (the-as hover-formation (t9-0
-                                           (if v1-2
-                                               (-> v1-2 extra process)
-                                               )
-                                           a1-0
-                                           )
-                         )
-                 )
-           (gp-0 (-> self dest-pos))
+  (when (hover-enemy-nav-ok?)
+    (let ((a1-0 (new 'stack-no-clear 'event-message-block)))
+      (set! (-> a1-0 from) (process->ppointer self))
+      (set! (-> a1-0 num-params) 0)
+      (set! (-> a1-0 message) 'get-formation)
+      (let* ((t9-0 send-event-function)
+             (v1-2 (-> self formation-entity))
+             (a0-2 (the-as hover-formation (t9-0
+                                             (if v1-2
+                                                 (-> v1-2 extra process)
+                                                 )
+                                             a1-0
+                                             )
+                           )
+                   )
+             (gp-0 (-> self dest-pos))
+             )
+        (cond
+          (a0-2
+            (hover-formation-method-15 a0-2 gp-0 (-> self offset))
+            )
+          ((as-type (handle->process (-> self focus handle)) process-focusable)
+           (let* ((s5-1 (-> self focus-pos))
+                  (a0-8 (vector-! (new 'stack-no-clear 'vector) (-> self root trans) s5-1))
+                  )
+             (vector+! gp-0 s5-1 (vector-rotate-y! (new 'stack-no-clear 'vector) (-> self offset) (vector-y-angle a0-8)))
+             )
            )
-      (cond
-        (a0-2
-          (hover-formation-method-15 a0-2 gp-0 (-> self offset))
+          (else
+            (vector-copy! gp-0 (-> self root trans))
+            )
           )
-        ((as-type (handle->process (-> self focus handle)) process-focusable)
-         (let* ((s5-1 (-> self focus-pos))
-                (a0-8 (vector-! (new 'stack-no-clear 'vector) (-> self root trans) s5-1))
-                )
-           (vector+! gp-0 s5-1 (vector-rotate-y! (new 'stack-no-clear 'vector) (-> self offset) (vector-y-angle a0-8)))
-           )
-         )
-        (else
-          (vector-copy! gp-0 (-> self root trans))
-          )
+        (hover-nav-control-method-12 (-> self hover) gp-0)
         )
-      (hover-nav-control-method-12 (-> self hover) gp-0)
       )
+    (hover-enemy-dest-post)
     )
-  (hover-enemy-dest-post)
   (none)
   )
 
@@ -540,8 +556,10 @@
     )
   :code hover-enemy-fly-code
   :post (behavior ()
-    (hover-nav-control-method-12 (-> self hover) (the-as vector #f))
-    (hover-enemy-dest-post)
+    (when (hover-enemy-nav-ok?)
+      (hover-nav-control-method-12 (-> self hover) (the-as vector #f))
+      (hover-enemy-dest-post)
+      )
     )
   )
 
@@ -576,8 +594,10 @@
     )
   :code hover-enemy-fly-code
   :post (behavior ()
-    (hover-nav-control-method-12 (-> self hover) (-> self dest-pos))
-    (hover-enemy-dest-post)
+    (when (hover-enemy-nav-ok?)
+      (hover-nav-control-method-12 (-> self hover) (-> self dest-pos))
+      (hover-enemy-dest-post)
+      )
     )
   )
 
@@ -600,8 +620,10 @@
     )
   :code hover-enemy-fly-code
   :post (behavior ()
-    (hover-nav-control-method-12 (-> self hover) (-> self dest-pos))
-    (hover-enemy-dest-post)
+    (when (hover-enemy-nav-ok?)
+      (hover-nav-control-method-12 (-> self hover) (-> self dest-pos))
+      (hover-enemy-dest-post)
+      )
     )
   )
 

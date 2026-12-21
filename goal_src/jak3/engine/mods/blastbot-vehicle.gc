@@ -40,6 +40,7 @@
 (define *blast-bot-merge-cam-time* 0)        ;; last time the camera was re-pointed at the bot while merged
 (define *blast-bot-merge-ride* #f)            ;; the current merge is a ride (set when the merge starts)
 (define *blast-bot-ride-air* #f)
+(define *blast-bot-city-no-jak-gun* #t)       ;; #t: Jak's own guns are off while the bot rides a city car / bike
 (define *blast-bot-exit-debug* #f)            ;; #t: print every merge stage change with the time in ticks (300 = 1 second), to measure the exit wait
 (define *blast-bot-stage-seen* 0)
 (define *blast-bot-exit-release* 0.5)         ;; seconds after Jak starts his get-off (Triangle) before the bot is free to move again; 99.0 = wait for the whole get-off like before
@@ -213,12 +214,14 @@
       (set! *blast-bot-cam-vstate-time* (current-time))
       )
     )
-  (when (or (and (>= (current-time) (+ *blast-bot-merge-start* (seconds 0.3)))
+  (when (or (and (>= (current-time) (+ *blast-bot-merge-start* (if (blast-bot-city-ride?) (the-as time-frame 0) (seconds 0.3))))
                  (< (current-time) (+ *blast-bot-merge-start* (if (blast-bot-city-ride?)
                                                                     (the-as time-frame (the int (* 300.0 *blast-bot-city-cam-reset-end*)))
                                                                     (seconds 1.2)
                                                                     )))
                  )
+            ;; still boarding (stages 6, 7, 1, 2): called from blast-bot-merge-update on city vehicles
+            (and (blast-bot-city-ride?) (!= *blast-bot-merge-stage* 3))
             (and (blast-bot-city-ride?)
                  (>= *blast-bot-cam-vstate-time* *blast-bot-merge-start*)
                  (< (current-time) (+ *blast-bot-cam-vstate-time* (seconds 0.5)))
@@ -1335,6 +1338,21 @@
         )
       (if (and (>= *blast-bot-merge-stage* 1) (<= *blast-bot-merge-stage* 5))
           (blast-bot-merge-kill-vehicle-huds)
+          )
+      ;; Jak sits free in the seat of a city vehicle and could shoot his own guns from it; only the bot should. Same setting the game
+      ;; itself uses to take his guns away (target-darkjak, path-editor). It has to be set by a game process (not from the REPL), this is the
+      ;; bot's. Set again every frame while riding and removed on every other frame, so it can not stay behind after the ride.
+      (remove-setting! 'gun)
+      (if (and *blast-bot-city-no-jak-gun* (= *blast-bot-merge-stage* 3) (blast-bot-city-ride?) (not (blast-bot-warf?)))
+          (set-setting! 'gun #f 0.0 0)
+          )
+      ;; The bot's own code only runs the camera once the ride has started (stage 3). While Jak is still boarding a city vehicle the car's
+      ;; close-up camera is in charge, which puts the view inside the bot, so the bot's camera (settings + snap) runs for those stages too.
+      ;; It is a behavior of the bot; this function runs in the bot's process, so self is the bot.
+      (if (and (or (= *blast-bot-merge-stage* 6) (= *blast-bot-merge-stage* 7) (= *blast-bot-merge-stage* 1) (= *blast-bot-merge-stage* 2))
+               (blast-bot-city-ride?)
+               )
+          ((the-as (function none) blast-bot-merge-camera))
           )
       (blast-bot-merge-jak-update st)
       )

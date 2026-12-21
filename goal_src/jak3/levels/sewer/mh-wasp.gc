@@ -855,11 +855,10 @@
              (s3-2 (vector-normalize-copy! (new 'stack-no-clear 'vector) s3-1 1.0))
              )
         (if (and (and s5-0 (not (logtest? (-> s5-0 focus-status) (focus-status disable dead ignore grabbed))))
-                 ;; mod: "only shoot from in front of the target" and the tight height angle are kept for Jak only, so the
-                 ;; bot (and other targets) can be shot from any side and from closer up / higher
-                 (or (!= (-> s5-0 type symbol) 'target) (< 0.0 (vector-dot s2-1 s3-2)))
+                 ;; mod: no "only shoot from in front of the target" rule, and a wider height angle (45 deg), for every target
+                 #t
                  (< (vector-vector-distance s4-1 (-> this focus-pos)) 225280.0)
-                 (and (< (fabs (vector-x-angle s3-2)) (if (= (-> s5-0 type symbol) 'target) 3640.889 8192.0)) (pointing-toward? this (-> this focus-pos) 5461.3335))
+                 (and (< (fabs (vector-x-angle s3-2)) 8192.0) (pointing-toward? this (-> this focus-pos) 5461.3335))
                  )
             s5-0
             )

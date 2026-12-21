@@ -130,11 +130,14 @@
 ;; Shared: who may be hit, who gets the credit
 ;;;;;;;;;;;;;;;;;;;;;;;;;;
 
+(define-extern blast-bot-merge-vehicle (function object))   ;; blastbot-vehicle.gc: the car the bot is merged with, or #f
+
 (defun blast-ord-valid-target? ((owner process) (p process-focusable))
   ;; same rule as spydroid-ally-valid-target? / sentinel-ally-valid-target?
   (and p
        (!= p *target*)
        (!= p owner)
+       (!= p (the-as process (blast-bot-merge-vehicle)))   ;; the car we are driving has the vehicle mask too
        (not (type? p spydroid-ally))
        (not (type? p sentinel-ally))
        (not (focus-test? p inactive))

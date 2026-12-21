@@ -1259,6 +1259,13 @@
           )
          )
        )
+      ;; mod: the blast bot presses the switch by touching it
+      (('touch 'touched)
+       (when (and proc (= (-> proc type symbol) 'blast-bot-player))
+         (sound-play "wall-btn-switch")
+         (go-virtual open)
+         )
+       )
       )
     )
   :enter (behavior ()
