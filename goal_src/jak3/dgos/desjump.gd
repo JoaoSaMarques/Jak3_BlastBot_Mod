@@ -5,7 +5,7 @@
   "tpage-2768.go"
   "tpage-2769.go"
   "tpage-2766.go"
-  "catapult-ag.go"
+  ;; moved to GAME.CGO: "catapult-ag.go"
   "interceptor-ag.go"
   "wascity-airlock-debris-ag.go"
   "beam-generator-ag.go"

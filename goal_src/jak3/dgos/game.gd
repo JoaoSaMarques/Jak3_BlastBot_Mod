@@ -532,6 +532,7 @@
   "blastbot-elevator.o" ;; added - Blast Bot elevator rides: camera sequence, level loads, skip (must be after blastbot-main-mod.o, which it needs for the blast-bot-player type; elevator.o reaches it through define-extern)
   "blastbot-vehicle.o" ;; added - Blast Bot vehicle merge / ride / wall (must be after blastbot-main-mod.o, which it needs for the blast-bot-player type, before blastbot_guns.o)
   "blastbot-tank.o" ;; added - the factory tank model shown while the Blast Bot rides a car (must be after blastbot-main-mod.o and blastbot-vehicle.o)
+  "blastbot-catapult.o" ;; added - the catapult model for the Blast Bot (must be after blastbot-tank.o)
   "blastbot-fighter.o" ;; added - the fighter model, for the h-warf and city vehicles (must be after blastbot-main-mod.o and blastbot-vehicle.o)
   "blastbot-ride-physics.o" ;; added - keeps the ridden car from flipping over (must be after blastbot-main-mod.o and blastbot-vehicle.o)
   "blastbot_guns.o" ;; added - Blast Bot weapons (must be after blastbot-main-mod.o, which it needs for the blast-bot-player type)
@@ -571,4 +572,6 @@
     "tpage-1319.go" ;; added - factory object texture page (FACB.DGO): the robotank textures
     "fac-robotank-ag.go" ;; added - the factory robotank body (normally only in LFACTORY): the Blast Bot's ride-mode model
     "fac-robotank-top-ag.go" ;; added - the factory robotank turret (normally only in LFACTORY)
+    "tpage-2768.go" ;; added - desert jump object texture page: the catapult textures
+    "catapult-ag.go" ;; added - the catapult art (moved from DESJUMP / DESCHASE)
  ))

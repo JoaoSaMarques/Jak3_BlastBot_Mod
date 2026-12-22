@@ -12,7 +12,7 @@
   "tpage-2962.go"
   "tpage-3184.go"
   "marauder-male-ag.go"
-  "catapult-ag.go"
+  ;; moved to GAME.CGO: "catapult-ag.go"
   "interceptor-ag.go"
   "interceptor-b-ag.go"
   "pre-artifact-a-ag.go"

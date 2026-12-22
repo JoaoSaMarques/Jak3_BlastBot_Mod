@@ -1,0 +1,220 @@
+;;-*-Lisp-*-
+(in-package goal)
+
+;; name: blastbot-catapult.gc
+;; name in dgo: blastbot-catapult
+;; dgos: GAME
+
+;; The catapult model (body only: no wheels, no shadow, no collision) while the bot rides a wasteland car, together with the tank.
+;; Compiled AFTER blastbot-tank.o. Needs "catapult-ag.go" and "tpage-2768.go" in game.gd.
+;; All values are read every frame, so they can be changed live from the REPL, e.g. (set! *blast-catapult-scale* 0.4)
+
+;; same art indices as skel-v-catapult in wcar-catapult.gc
+(defskelgroup skel-blast-catapult catapult 38 41
+              ((39 (meters 999999)))
+              :bounds (static-spherem 0 0 0 24)
+              :origin-joint-index 3
+              :texture-level 10
+              )
+
+(define *blast-catapult-enabled* #t)     ;; #f removes the catapult
+(define *blast-catapult-arm* #f)        ;; #f hides the throwing arm and bucket, #t shows them
+(define *blast-catapult-axles* #f)      ;; #f hides the four wheel axles, #t shows them
+(define *blast-catapult-red* 1.0)        ;; tint, 1.0 1.0 1.0 = original colours
+(define *blast-catapult-green* 0.6)
+(define *blast-catapult-blue* 0.6)
+(define *blast-catapult-scale* 0.5)
+(define *blast-catapult-width* 1.0)     ;; extra stretch, side to side
+(define *blast-catapult-height* 1.0)    ;; extra stretch, up / down
+(define *blast-catapult-length* 1.0)    ;; extra stretch, front to back
+(define *blast-catapult-dx* 0.0)         ;; offset from the bot, in the bot's own directions: side, up, forward (4096 = 1 m)
+(define *blast-catapult-dy* 6000.0)
+(define *blast-catapult-dz* 0.0)
+(define *blast-catapult-yaw* 0.0)        ;; degrees (180 if it drives backwards)
+
+(deftype blast-catapult-skin (process-drawable)
+  ()
+  (:state-methods
+    active
+    )
+  )
+
+(defun blast-catapult-find ((this blast-bot-player))
+  (let ((p (-> this child))
+        (found (the-as process #f))
+        )
+    (while (and p (not found))
+      (if (type? (-> p 0) blast-catapult-skin)
+          (set! found (the-as process (-> p 0)))
+          )
+      (set! p (-> p 0 brother))
+      )
+    found
+    )
+  )
+
+(defbehavior blast-catapult-skin-update blast-catapult-skin ()
+  (let ((bot (the-as blast-bot-player (blast-bot-find))))
+    (cond
+      ((or (not bot) (not (blast-tank-wanted?)) (not *blast-catapult-enabled*))
+       (deactivate self)
+       )
+      (else
+        (let ((off (new 'stack-no-clear 'vector)))
+          (set-vector! off *blast-catapult-dx* *blast-catapult-dy* *blast-catapult-dz* 1.0)
+          (quaternion-copy! (-> self root quat) (-> bot root quat))
+          (vector-orient-by-quat! off off (-> self root quat))
+          (vector+! (-> self root trans) (-> bot root trans) off)
+          (quaternion-rotate-y! (-> self root quat) (-> self root quat) (* *blast-catapult-yaw* 182.04445))
+          (set-vector! (-> self root scale)
+                       (* *blast-catapult-scale* *blast-catapult-width*)
+                       (* *blast-catapult-scale* *blast-catapult-height*)
+                       (* *blast-catapult-scale* *blast-catapult-length*)
+                       1.0)
+          )
+        (set-vector! (the-as vector (-> self draw color-mult))
+                     *blast-catapult-red*
+                     *blast-catapult-green*
+                     *blast-catapult-blue*
+                     1.0)
+        (ja :num! (loop!))
+        )
+      )
+    )
+  0
+  )
+
+(defstate active (blast-catapult-skin)
+  :virtual #t
+  :code sleep-code
+  ;; placed in :post and spawned as a child of the bot, like the tank: it runs after the bot has moved, so no lag
+  :post (behavior ()
+    (blast-catapult-skin-update)
+    (ja-post)
+    (none)
+    )
+  )
+
+(defun blast-catapult-arm-joint ((node cspace) (tq transformq))
+  (if (not *blast-catapult-arm*)
+      (set-vector! (-> tq scale) 0.001 0.001 0.001 1.0)
+      )
+  (cspace<-parented-transformq-joint! node tq)
+  (none)
+  )
+
+(defun blast-catapult-axle-joint ((node cspace) (tq transformq))
+  (if (not *blast-catapult-axles*)
+      (set-vector! (-> tq scale) 0.001 0.001 0.001 1.0)
+      )
+  (cspace<-parented-transformq-joint! node tq)
+  (none)
+  )
+
+(defbehavior blast-catapult-skin-init-by-other blast-catapult-skin ()
+  (set! (-> self root) (new 'process 'trsqv))
+  (let ((bot (blast-bot-find)))
+    (if bot
+        (vector-copy! (-> self root trans) (-> (the-as blast-bot-player bot) root trans))
+        )
+    )
+  (quaternion-identity! (-> self root quat))
+  (set-vector! (-> self root scale) *blast-catapult-scale* *blast-catapult-scale* *blast-catapult-scale* 1.0)
+  (initialize-skeleton self skel-blast-catapult (the-as pair 0))
+  (ja-channel-set! 1)
+  (ja :group! (the-as art-joint-anim (-> self draw art-group data 41)) :num! min)
+  ;; arm and axles are part of the body mesh: hidden by shrinking their joints. A plain function per joint, nothing is allocated.
+  (set! (-> self node-list data 6 param0) blast-catapult-arm-joint)     ;; "catapult"
+  (set! (-> self node-list data 7 param0) blast-catapult-arm-joint)     ;; "sling"
+  (set! (-> self node-list data 4 param0) blast-catapult-axle-joint)
+  (set! (-> self node-list data 5 param0) blast-catapult-axle-joint)
+  (set! (-> self node-list data 8 param0) blast-catapult-axle-joint)
+  (set! (-> self node-list data 9 param0) blast-catapult-axle-joint)
+  (go-virtual active)
+  )
+
+;; Ram: while the bot drives a wasteland car forwards fast enough, any other vehicle inside a sphere in front of it dies.
+;; Nothing is checked below that speed. No collision object is made, it is a distance test.
+(define *blast-ram-on* #t)
+(define *blast-ram-speed* (meters 25))   ;; forward speed needed, per second
+(define *blast-ram-reach* (meters 5))    ;; centre of the sphere, ahead of the bot
+(define *blast-ram-radius* (meters 1))
+(define *blast-ram-damage* 2000.0)
+
+(define *blast-ram-prev* (new 'global 'vector))
+(define *blast-ram-prev-valid* #f)
+(define *blast-ram-box* (new 'global 'vector))
+(define *blast-ram-hits* (new 'global 'array 'collide-shape 32))
+
+(defun blast-ram-strike ((this blast-bot-player) (fwd vector))
+  (vector+*! *blast-ram-box* (-> this root trans) fwd *blast-ram-reach*)
+  (set! (-> *blast-ram-box* w) *blast-ram-radius*)
+  (countdown (i (fill-actor-list-for-box *actor-hash* *blast-ram-box* *blast-ram-hits* 32))
+    (let ((cs (as-type (-> *blast-ram-hits* i) collide-shape)))
+      (when cs
+        (let ((v (as-type (-> cs process) rigid-body-object)))
+          (when (and v
+                     (logtest? (process-mask vehicle) (-> v mask))
+                     (not (focus-test? v dead))
+                     (!= (the-as int v) (the-as int (blast-bot-merge-vehicle)))
+                     (not (string= (-> v name) "vehicle-wheel"))
+                     (not (string= (-> v name) "wvehicle-wheel"))
+                     (< (vector-vector-distance *blast-ram-box* (-> cs root-prim prim-core world-sphere))
+                        (+ *blast-ram-radius* (-> cs root-prim prim-core world-sphere w))
+                        )
+                     )
+            (send-event
+              v
+              'attack
+              #f
+              (static-attack-info :mask (vehicle-impulse-factor) ((id (new-attack-id))
+                                                                  (damage *blast-ram-damage*)
+                                                                  (vehicle-damage-factor 1.0)
+                                                                  (vehicle-impulse-factor 1.0)
+                                                                  (attacker-velocity (new 'static 'vector :w 1.0))
+                                                                  )
+                                  )
+              )
+            )
+          )
+        )
+      )
+    )
+  (none)
+  )
+
+(defun blast-ram-update ((this blast-bot-player))
+  (cond
+    ((and *blast-ram-on* (blast-tank-wanted?))
+     (when *blast-ram-prev-valid*
+       (let ((fwd (vector-z-quaternion! (new 'stack-no-clear 'vector) (-> this root quat)))
+             (move (vector-! (new 'stack-no-clear 'vector) (-> this root trans) *blast-ram-prev*))
+             )
+         (let ((speed (/ (vector-dot move fwd) (seconds-per-frame))))
+           ;; the upper limit skips teleports
+           (if (and (>= speed *blast-ram-speed*) (< speed (meters 200)))
+               (blast-ram-strike this fwd)
+               )
+           )
+         )
+       )
+     (vector-copy! *blast-ram-prev* (-> this root trans))
+     (set! *blast-ram-prev-valid* #t)
+     )
+    (else
+      (set! *blast-ram-prev-valid* #f)
+      )
+    )
+  (none)
+  )
+
+;; called every frame from blast-tank-update
+(defun blast-catapult-update ((this blast-bot-player))
+  (blast-ram-update this)
+  (when (and *blast-catapult-enabled* (blast-tank-wanted?) (not (blast-catapult-find this)))
+    (if (art-group-get-by-name *level* "catapult" (the-as (pointer level) #f))
+        (process-spawn blast-catapult-skin :init blast-catapult-skin-init-by-other :name "blast-catapult" :to this)
+        )
+    )
+  (none)
+  )

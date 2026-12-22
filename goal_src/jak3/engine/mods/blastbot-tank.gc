@@ -12,6 +12,7 @@
 ;; All values are read every frame, so they can be changed live from the REPL, e.g. (set! *blast-tank-scale* 2.0)
 
 (define-extern blast-bot-ride? (function symbol))
+(define-extern blast-catapult-update (function blast-bot-player none)) ;; blastbot-catapult.gc
 
 (defskelgroup skel-blast-tank fac-robotank fac-robotank-lod0-jg fac-robotank-idle-ja
               ((fac-robotank-lod0-mg (meters 20)) (fac-robotank-lod1-mg (meters 999999)))
@@ -302,6 +303,7 @@
 
 ;; called every frame from blast-bot-regrab (blastbot-main-mod.gc), next to blast-fighter-update
 (defun blast-tank-update ((this blast-bot-player))
+  (blast-catapult-update this)
   (when (and *blast-tank-enabled* (blast-tank-wanted?) (not (blast-tank-find this)))
     (if (art-group-get-by-name *level* "fac-robotank" (the-as (pointer level) #f))
         (process-spawn blast-tank-part 0 :init blast-tank-part-init-by-other :name "blast-tank" :to this)
