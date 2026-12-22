@@ -24,9 +24,8 @@
 (define *blast-bot-enter-no-collision* #t)   ;; #t: the bot has no collision while it is entering a vehicle (merge stages 6, 7, 1 and 2)
 (define *blast-bot-enter-nocol* #f)             ;; #t while that collision is switched off (so it is given back exactly once)
 (define *blast-bot-merge-start* (the-as time-frame 0))   ;; when the bot last reached stage 3 (riding / merged): the camera reset is timed from this
-(define *blast-bot-city-cam-reset-end* 2.5)   ;; seconds after the ride starts that the camera keeps being snapped back onto its string on CITY vehicles (the others: 1.2)
-(define *blast-bot-cam-vstate* (the-as symbol #f))          ;; the ridden vehicle's state last frame (a state change knocks the camera off its string again)
-(define *blast-bot-cam-vstate-time* (the-as time-frame 0))  ;; when it last changed
+(define *blast-bot-city-cam-hold* 0.5)        ;; seconds into a CITY vehicle ride (plus the boarding) that the camera is held where it was before
+(define *blast-bot-city-cam-reset-end* 0.1)   ;; ... then it is snapped onto its string until this many seconds into the ride
 (define-extern blast-bot-city-ride? (function symbol))      ;; blastbot-fighter.gc
 (define *blast-bot-prev-stage* 0)
 (define *blast-bot-nocol-until* (the-as time-frame 0))   ;; the bot has no collision until this time (set when it is summoned while Jak is in a vehicle)
@@ -201,30 +200,15 @@
   ;; Right after a ride starts the camera can sit off its string (20 m away, aimed below the bot) although the settings are right;
   ;; only pressing R3 twice (first person and back) fixed it. 'teleport snaps the string camera to where its settings put it.
   ;; Sent every frame from 0.3 s to 1.2 s after the ride started (the vehicle's own camera code is switched off by then).
-  ;; On city vehicles the camera is knocked off again later (the car enters player-control a frame or two after boarding, and Jak's own pilot
-  ;; camera arrives with it), so the window is longer there, and it is also opened whenever the vehicle's state changes.
-  (let ((v (the-as process (blast-bot-merge-vehicle)))
-        (vstate (the-as symbol #f))
-        )
-    (if (and v (-> v next-state))
-        (set! vstate (-> v next-state name))
-        )
-    (when (and vstate (!= vstate *blast-bot-cam-vstate*))
-      (set! *blast-bot-cam-vstate* vstate)
-      (set! *blast-bot-cam-vstate-time* (current-time))
-      )
-    )
-  (when (or (and (>= (current-time) (+ *blast-bot-merge-start* (if (blast-bot-city-ride?) (the-as time-frame 0) (seconds 0.3))))
-                 (< (current-time) (+ *blast-bot-merge-start* (if (blast-bot-city-ride?)
-                                                                    (the-as time-frame (the int (* 300.0 *blast-bot-city-cam-reset-end*)))
-                                                                    (seconds 1.2)
-                                                                    )))
+  ;; City vehicles: no snapping while the car's own camera settings are still around (a snap jumps the camera to them, inside the bot).
+  ;; The camera is held still instead (blast-bot-merge-update, *blast-bot-city-cam-hold*) and snapped once the hold is over.
+  (when (if (blast-bot-city-ride?)
+            (and (= *blast-bot-merge-stage* 3)
+                 (>= (current-time) (+ *blast-bot-merge-start* (the-as time-frame (the int (* 300.0 *blast-bot-city-cam-hold*)))))
+                 (< (current-time) (+ *blast-bot-merge-start* (the-as time-frame (the int (* 300.0 *blast-bot-city-cam-reset-end*)))))
                  )
-            ;; still boarding (stages 6, 7, 1, 2): called from blast-bot-merge-update on city vehicles
-            (and (blast-bot-city-ride?) (!= *blast-bot-merge-stage* 3))
-            (and (blast-bot-city-ride?)
-                 (>= *blast-bot-cam-vstate-time* *blast-bot-merge-start*)
-                 (< (current-time) (+ *blast-bot-cam-vstate-time* (seconds 0.5)))
+            (and (>= (current-time) (+ *blast-bot-merge-start* (seconds 0.3)))
+                 (< (current-time) (+ *blast-bot-merge-start* (seconds 1.2)))
                  )
             )
     (send-event *camera* 'teleport)
@@ -352,10 +336,21 @@
           (remove-setting sc vp 'string-max-length)
           (remove-setting sc vp 'string-min-height)
           (remove-setting sc vp 'string-max-height)
+          ;; the rest of what vehicle-method-82 (vehicle-util.gc) and friends register when a car enters player-control: the camera behind the
+          ;; car's rear (butt-handle) and its Jak-sized offsets pulled the view in to a few meters, inside the bot
+          (remove-setting sc vp 'butt-handle)
+          (remove-setting sc vp 'head-offset)
+          (remove-setting sc vp 'foot-offset)
+          (remove-setting sc vp 'target-height)
+          (remove-setting sc vp 'vertical-follow-matches-camera)
+          (remove-setting sc vp 'string-camera-ceiling)
+          (remove-setting sc vp 'string-camera-floor)
           )
         )
     (when (and *target* (= *blast-bot-merge-stage* 3))
       (remove-setting sc (the-as process *target*) 'bike-mode)
+      (remove-setting sc (the-as process *target*) 'butt-handle)
+      (remove-setting sc (the-as process *target*) 'slave-options)
       (remove-setting sc (the-as process *target*) 'rapid-tracking)
       (remove-setting sc (the-as process *target*) 'mode-name)
       (remove-setting sc (the-as process *target*) 'interp-time)
@@ -1353,6 +1348,17 @@
                (blast-bot-city-ride?)
                )
           ((the-as (function none) blast-bot-merge-camera))
+          )
+      ;; hold the camera where it is while boarding a city vehicle and just after: the car sets up its own camera then. Removed on every
+      ;; other frame, so it can not stay behind.
+      (remove-setting! 'mode-name)
+      (if (and (blast-bot-city-ride?)
+               (or (= *blast-bot-merge-stage* 6) (= *blast-bot-merge-stage* 7) (= *blast-bot-merge-stage* 1) (= *blast-bot-merge-stage* 2)
+                   (and (= *blast-bot-merge-stage* 3)
+                        (< (current-time) (+ *blast-bot-merge-start* (the-as time-frame (the int (* 300.0 *blast-bot-city-cam-hold*))))))
+                   )
+               )
+          (set-setting! 'mode-name 'cam-fixed 0.0 0)
           )
       (blast-bot-merge-jak-update st)
       )
