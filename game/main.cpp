@@ -83,10 +83,65 @@ std::string game_arg_documentation() {
   return output;
 }
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOGDI
+#define NOGDI
+#endif
+#include <windows.h>
+
+// Temporary: report where an access violation happens.
+static LONG WINAPI report_av(EXCEPTION_POINTERS* info) {
+  auto* r = info->ExceptionRecord;
+  if (r->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) {
+    return EXCEPTION_CONTINUE_SEARCH;
+  }
+  uintptr_t base = (uintptr_t)g_ee_main_mem;
+  auto show = [base](const char* label, uintptr_t a) {
+    char mod[MAX_PATH] = "?";
+    HMODULE h = nullptr;
+    if (base && a >= base && a - base < 0x10000000) {
+      printf("%s: GOAL 0x%llx\n", label, (unsigned long long)(a - base));
+    } else if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                      GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                  (LPCSTR)a, &h)) {
+      GetModuleFileNameA(h, mod, MAX_PATH);
+      printf("%s: %s+0x%llx\n", label, mod, (unsigned long long)(a - (uintptr_t)h));
+    } else {
+      printf("%s: 0x%llx\n", label, (unsigned long long)a);
+    }
+  };
+  show("crash at", (uintptr_t)r->ExceptionAddress);
+  show(r->ExceptionInformation[0] == 1 ? "writing" : "reading/executing",
+       r->ExceptionInformation[1]);
+  const DWORD64* regs = &info->ContextRecord->Rax;
+  printf("regs:");
+  for (int i = 0; i < 16; i++) {
+    printf(" %llx", regs[i]);
+  }
+  printf("\ncode:");
+  auto* p = (const unsigned char*)r->ExceptionAddress;
+  for (int i = -256; i < 16; i++) {
+    printf(" %02x", p[i]);
+  }
+  printf("\n");
+  fflush(stdout);
+  return EXCEPTION_CONTINUE_SEARCH;
+}
+#endif
+
 /*!
  * Entry point for the game.
  */
 int main(int argc, char** argv) {
+#ifdef _WIN32
+  AddVectoredExceptionHandler(1, report_av);
+#endif
   ArgumentGuard u8_guard(argc, argv);
 
   // CLI flags
