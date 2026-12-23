@@ -1318,11 +1318,7 @@
 (defun blast-bot-fire-blue-arsenal ((this blast-bot-player))
   (case *blast-bot-blue-weapon*
     ((2)
-     ;; Arc Wielder: 4 rotating lasers that last for one full 360 (blastbot-ordnance.gc). One use before overheating.
-     ;; Pressing again while they are still turning does nothing (and costs no heat).
-     (when (and (not *blast-arc-active*) (blast-bot-heat-try-use 1.0))
-       (blast-arc-launch this)
-       )
+     #f        ;; Arc Wielder is held down (blast-bot-arc-update)
      )
     ((3)
      ;; Needle Lazer: launches an allied roboguard (roboguard-ally.gc). One use before overheating; nothing is spent when
@@ -1646,7 +1642,7 @@
   )
 
 ;; ---- R1 handling (called every frame by the bot's active state) ----
-;; Blue (Vulcan Fury) fires while R1 is HELD and speeds up the longer you hold; every other weapon (Arc Wielder, Needle Lazer too) is one shot per press.
+;; Blue (Vulcan Fury) fires while R1 is HELD and speeds up the longer you hold; the Arc Wielder stays on while held; Needle Lazer is one shot per press.
 ;; ---- Secret shop upgrades ----
 ;; The secrets menu (*menu-secrets-array*) only sells bits of (-> *game-info* purchase-secrets). Nothing happens when a
 ;; bit is bought; whoever checks the bit does the work. These functions are the Blast Bot's checks. The menu entries
@@ -1900,6 +1896,26 @@
   (none)
   )
 
+(define *blast-arc-heat-time* 8.0)        ;; seconds of holding R1 from a cold meter before the lasers overheat
+
+;; Letting go of R1 (or switching weapons) leaves them on for *blast-arc-linger* more seconds; overheating cuts them off.
+(defun blast-bot-arc-update ((this blast-bot-player))
+  ;; Arc Wielder: called while it is selected. The meter only fills while R1 is held.
+  (when (cpad-hold? 0 r1)
+    (cond
+      ((and *blast-bot-overheated* (not *blast-bot-unlimited-ammo*))
+       (blast-arc-stop)
+       )
+      (else
+        (blast-arc-hold this)
+        (blast-bot-purple-add-heat (/ (seconds-per-frame) (* *blast-arc-heat-time* *blast-bot-heat-capacity*)))
+        (set! (-> this shield-open-until) (+ (current-time) (seconds 0.15)))
+        )
+      )
+    )
+  (none)
+  )
+
 (defun blast-bot-fire-input ((this blast-bot-player))
   (blast-bot-secrets-apply)
   (blast-bot-bodyguard-update this)
@@ -1936,6 +1952,11 @@
           (blast-wave-charge-end-fx)
           )
       (when wave (set! purple #t))     ;; keeps the press-to-fire code below off for it
+      )
+    (when (and *blast-bot-use-morphgun* *target* (= *blast-bot-gun-mode* 2) (blast-bot-gun-owned? 2)
+               (= *blast-bot-blue-weapon* 2))
+      (blast-bot-arc-update this)
+      (set! purple #t)                ;; no press-to-fire for it either
       )
     (when (and (not purple)
                (or blue (cpad-pressed? 0 r1))

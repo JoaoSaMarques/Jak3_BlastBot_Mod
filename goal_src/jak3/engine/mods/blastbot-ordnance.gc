@@ -7,8 +7,8 @@
 
 ;; The Blast Bot's two "gunship" weapons, rebuilt so they work in EVERY level.
 ;;   - Gyro Burster (yellow 3): homing missiles (the KG transport's missile, cty-homing-missile) next to the sentinels.
-;;   - Arc Wielder  (blue 2)  : 4 rotating lasers (the KG transport's spinning laser). They last until they have turned
-;;                              one full 360 degrees, then they switch off.
+;;   - Arc Wielder  (blue 2)  : rotating lasers (the KG transport's spinning laser) while R1 is held (and 2 s after): 1 at first,
+;;                              one more every second, up to 4. The heat meter limits how long they can stay on.
 ;;
 ;; protect-gunship.gc itself is only loaded inside LCTYPROT, so its missile process, particles and beam do not exist
 ;; anywhere else. This file does not use any of that code:
@@ -61,8 +61,10 @@
 (define *blast-ord-debug* #f)                    ;; #t: print launch / explode lines (set to #f once it works)
 
 ;; ---- rotating lasers ----
-(define *blast-arc-beams* 4)                     ;; doc: 4 rotating lasers (the stock ship uses 2 to 4)
-(define *blast-arc-speed* 21845.0)               ;; turn speed in internal angle units per second: 21845 = 120 deg/s = 3 s for a full turn
+(define *blast-arc-beams* 4)                     ;; doc: 4 rotating lasers (the most there can be)
+(define *blast-arc-add-time* 1.0)                ;; seconds of holding R1 for each extra laser
+(define *blast-arc-linger* 4.0)                  ;; seconds the lasers stay on after R1 is let go (no heat)
+(define *blast-arc-speed* 21845.0)               ;; turn speed in internal angle units per second: 21845 = 120 deg/s
 (define *blast-arc-length* 245760.0)             ;; 60 m: longest a beam can get (it stops at walls)
 (define *blast-arc-height* 18432.0)              ;; 4.5 m: the lasers leave at "body height" = this far above the bot's position (its hip)
 (define *blast-arc-drop-height* 8192.0)          ;; 2 m: how far they arc down from the start (half of a 4 m leg), then run level
@@ -105,7 +107,9 @@
 
 (define *blast-arc-active* #f)
 (define *blast-arc-angle* 0.0)                   ;; where beam 0 points now (internal angle units, 0..65536)
-(define *blast-arc-swept* 0.0)                   ;; how far the lasers have turned so far (65536 = one full turn)
+(define *blast-arc-count* 1)                     ;; lasers on right now
+(define *blast-arc-hold-secs* 0.0)               ;; how long R1 has been held since the lasers came on
+(define *blast-arc-held-time* (the-as time-frame 0))   ;; last frame R1 asked for the lasers
 (define *blast-arc-acc* 0.0)                     ;; turned since the last damage pulse
 (define *blast-arc-pulse-time* (the-as time-frame 0))
 (define *blast-arc-seen-time* (the-as time-frame 0))   ;; last frame blast-arc-update ran (a stale arc switches itself off)
@@ -501,8 +505,8 @@
 ;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; Rotating lasers (Arc Wielder)
 ;;;;;;;;;;;;;;;;;;;;;;;;;;
-;; No process: the bot calls blast-arc-update every frame (from blast-bot-yellow-update). The lasers turn at
-;; *blast-arc-speed* until the total turn reaches 65536 (one full 360), then they stop. Damage comes in pulses every
+;; No process: the bot calls blast-arc-update every frame (from blast-bot-yellow-update), and blast-arc-hold every frame R1
+;; is held. The lasers turn at *blast-arc-speed* and switch off *blast-arc-linger* seconds after R1 is let go. Damage comes in pulses every
 ;; *blast-arc-pulse-gap* seconds; a pulse hits every valid enemy that the beams swept over since the last pulse (so a fast turn
 ;; cannot jump over somebody), as long as the enemy is inside the beam's length (walls shorten it).
 
@@ -597,7 +601,9 @@
   (while (>= *blast-arc-angle* 65536.0)
     (set! *blast-arc-angle* (- *blast-arc-angle* 65536.0))
     )
-  (set! *blast-arc-swept* 0.0)
+  (set! *blast-arc-count* 1)
+  (set! *blast-arc-hold-secs* 0.0)
+  (set-time! *blast-arc-held-time*)
   (set! *blast-arc-acc* 0.0)
   (set-time! *blast-arc-pulse-time*)
   (set-time! *blast-arc-seen-time*)
@@ -606,6 +612,27 @@
       (format 0 "arc: lasers on~%")
       )
   (none)
+  )
+
+(defun blast-arc-hold ((this process-drawable))
+  ;; call every frame R1 is held: switches the lasers on, then adds one every *blast-arc-add-time* seconds
+  (if (not *blast-arc-active*)
+      (blast-arc-launch this)
+      )
+  (set-time! *blast-arc-held-time*)
+  (+! *blast-arc-hold-secs* (seconds-per-frame))
+  (set! *blast-arc-count* (min *blast-arc-beams* (+ 1 (the int (/ *blast-arc-hold-secs* *blast-arc-add-time*)))))
+  (none)
+  )
+
+(defun blast-arc-slot ((k int))
+  ;; where laser k sits relative to laser 0: ahead, behind, right, left. A new one never moves the ones already on.
+  (case k
+    ((1) 32768.0)
+    ((2) 16384.0)
+    ((3) 49152.0)
+    (else 0.0)
+    )
   )
 
 (defun blast-arc-covers-pos? ((c vector) (rad float) (a0 float) (stp float))
@@ -620,11 +647,10 @@
     (when (and (< dy (+ *blast-arc-tol-y* rad)) (< 1.0 dist) (< *blast-arc-inner* (+ dist rad)))
       (let ((bearing (atan rx rz))
             (halfw (atan rad dist))
-            (spacing (/ 65536.0 (the float *blast-arc-beams*)))
             )
-        (dotimes (k *blast-arc-beams*)
+        (dotimes (k *blast-arc-count*)
           (when (and (not hit) (< (- dist rad) (-> *blast-arc-lens* k)))
-            (let ((ak (+ a0 (* spacing (the float k)))))
+            (let ((ak (+ a0 (blast-arc-slot k))))
               (while (>= ak 65536.0)
                 (set! ak (- ak 65536.0))
                 )
@@ -891,14 +917,16 @@
        (set! *blast-arc-active* #f)
        (format 0 "arc: not updated for 0.5 s, lasers off~%")
        )
+      ((time-elapsed? *blast-arc-held-time* (the int (* 300.0 *blast-arc-linger*)))
+       (set! *blast-arc-active* #f)
+       )
       (else
         (set-time! *blast-arc-seen-time*)
         (let* ((dt (seconds-per-frame))
-               (stp (fmin (* *blast-arc-speed* dt) (- 65536.0 *blast-arc-swept*)))
+               (stp (* *blast-arc-speed* dt))
                (a0 *blast-arc-angle*)
                (a1 (+ a0 stp))
-               (n *blast-arc-beams*)
-               (spacing (/ 65536.0 (the float n)))
+               (n *blast-arc-count*)
                (start *blast-arc-start*)
                (extent *blast-arc-extent*)
                (q *blast-arc-query*)
@@ -918,7 +946,7 @@
           ;; *blast-arc-level-dist*, arcs down over *blast-arc-drop-dist*, then runs level to its end. Walls shorten it: the
           ;; level + arc part is probed as one straight chord, the final level part as a second line.
           (dotimes (k n)
-            (let ((ak (+ a1 (* spacing (the float k)))))
+            (let ((ak (+ a1 (blast-arc-slot k))))
               (while (>= ak 65536.0)
                 (set! ak (- ak 65536.0))
                 )
@@ -968,10 +996,9 @@
                 (blast-arc-draw-bolt bstart sx cz blen)
                 (when (and (zero? k) *blast-ord-debug* (time-elapsed? *blast-arc-debug-time* (seconds 0.5)))
                   (set-time! *blast-arc-debug-time*)
-                  (format 0 "arc: beam 0 angle ~D, length ~M, turned ~D of 360, body y ~M low y ~M~%"
+                  (format 0 "arc: beam 0 angle ~D, length ~M, body y ~M low y ~M~%"
                           (the int (* 0.0054931640625 ak))
                           (-> *blast-arc-lens* 0)
-                          (the int (* 0.0054931640625 *blast-arc-swept*))
                           *blast-arc-y-body* *blast-arc-y-low*)
                   )
                 )
@@ -984,37 +1011,28 @@
           (while (>= *blast-arc-angle* 65536.0)
             (set! *blast-arc-angle* (- *blast-arc-angle* 65536.0))
             )
-          (set! *blast-arc-swept* (+ *blast-arc-swept* stp))
           (set! *blast-arc-acc* (+ *blast-arc-acc* stp))
-          ;; damage pulse (always one more on the very last frame, so the end of the turn is not skipped)
-          (let ((done (>= *blast-arc-swept* 65535.0)))
-            (when (or done (time-elapsed? *blast-arc-pulse-time* (the int (* 300.0 *blast-arc-pulse-gap*))))
-              (set-time! *blast-arc-pulse-time*)
-              (let ((pulse-a0 (- a1 *blast-arc-acc*)))
-                (while (< pulse-a0 0.0)
-                  (set! pulse-a0 (+ pulse-a0 65536.0))
-                  )
-                (vector-copy! *blast-arc-box* start)
-                (set! (-> *blast-arc-box* w) *blast-arc-length*)
-                (countdown (i (fill-actor-list-for-box *actor-hash* *blast-arc-box* *blast-arc-hits* 128))
-                  (let ((cs (as-type (-> *blast-arc-hits* i) collide-shape)))
-                    (when cs
-                      (let ((p (as-type (-> cs process) process-focusable)))
-                        (when (blast-ord-valid-target? this p)
-                          (blast-arc-hit-test this p pulse-a0 *blast-arc-acc*)
-                          )
+          ;; damage pulse
+          (when (time-elapsed? *blast-arc-pulse-time* (the int (* 300.0 *blast-arc-pulse-gap*)))
+            (set-time! *blast-arc-pulse-time*)
+            (let ((pulse-a0 (- a1 *blast-arc-acc*)))
+              (while (< pulse-a0 0.0)
+                (set! pulse-a0 (+ pulse-a0 65536.0))
+                )
+              (vector-copy! *blast-arc-box* start)
+              (set! (-> *blast-arc-box* w) *blast-arc-length*)
+              (countdown (i (fill-actor-list-for-box *actor-hash* *blast-arc-box* *blast-arc-hits* 128))
+                (let ((cs (as-type (-> *blast-arc-hits* i) collide-shape)))
+                  (when cs
+                    (let ((p (as-type (-> cs process) process-focusable)))
+                      (when (blast-ord-valid-target? this p)
+                        (blast-arc-hit-test this p pulse-a0 *blast-arc-acc*)
                         )
                       )
                     )
                   )
-                (set! *blast-arc-acc* 0.0)
                 )
-              )
-            (when done
-              (set! *blast-arc-active* #f)
-              (if *blast-ord-debug*
-                  (format 0 "arc: full turn done, lasers off~%")
-                  )
+              (set! *blast-arc-acc* 0.0)
               )
             )
           )
